@@ -79,7 +79,7 @@ def _resolve_data_dir() -> Path | None:
 
     - env already set → None (respect it)
     - frozen exe → ashare-desktop.json next to the exe, else %APPDATA%
-    - dev → None (package default is the repo's F:\\Hermes\\data)
+    - dev → None (package default is the repo's configured shared data dir)
     """
     if os.environ.get("ASHARE_MCP_DATA_DIR", "").strip():
         return None
@@ -214,6 +214,47 @@ def _start_backend(port: int):
 EVENTS_POLL_SECS = 30.0
 EVENT_MAX_AGE = timedelta(hours=24)
 EVENT_BATCH_MAX = 3
+TEST_BALLOON_TITLE = "测试通知"
+TEST_BALLOON_BODY = "系统通知已开启，条件单触发时会在这里提示"
+WELCOME_BALLOON_TITLE = TITLE
+WELCOME_BALLOON_BODY = "程序已在后台运行，条件单触发时会在这里通知"
+
+# (label, action) in display order. Kept as data so the menu layout can be
+# unit-tested without instantiating WinForms.
+_TRAY_MENU = (
+    ("打开界面", "open"),
+    ("发送测试通知", "test_notification"),
+    ("退出", "quit"),
+)
+
+
+def _tray_menu_spec() -> list[tuple[str, str]]:
+    return list(_TRAY_MENU)
+
+
+def _welcome_flag_path() -> Path:
+    d = _appdata() / "ashare-mcp"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "welcome_balloon.done"
+
+
+def _welcome_balloon_once(holder: dict,
+                          flag_path: Path | None = None) -> bool:
+    """Queue the first-run welcome balloon once per install/user profile."""
+    path = flag_path or _welcome_flag_path()
+    if path.exists():
+        return False
+    if not _tray_balloon(holder, WELCOME_BALLOON_TITLE,
+                         WELCOME_BALLOON_BODY):
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(datetime.now().isoformat(timespec="seconds"),
+                        encoding="utf-8")
+    except OSError:
+        logging.getLogger(__name__).warning(
+            "welcome balloon flag write failed: %s", path)
+    return True
 
 
 def _events_cursor_path() -> Path:
@@ -323,7 +364,11 @@ def _setup_tray(win, icon_path: Path) -> dict:
 
     def _create() -> None:
         from System.Drawing import Icon, SystemIcons
-        from System.Windows.Forms import NotifyIcon
+        from System.Windows.Forms import (
+            ContextMenuStrip,
+            NotifyIcon,
+            ToolStripMenuItem,
+        )
         ni = NotifyIcon()
         try:
             ni.Icon = Icon(str(icon_path)) if icon_path.exists() \
@@ -331,19 +376,65 @@ def _setup_tray(win, icon_path: Path) -> dict:
         except Exception:
             ni.Icon = SystemIcons.Application
         ni.Text = TITLE
-        ni.Visible = True
 
-        def _clicked(_s, _e) -> None:
+        def _show_window(navigate_paper: bool = False) -> None:
             try:
                 win.restore()
                 win.show()
-                win.evaluate_js("location.hash='#/paper'")
-                log.info("balloon clicked -> #/paper")
+                if navigate_paper:
+                    win.evaluate_js("location.hash='#/paper'")
             except Exception:
-                log.exception("balloon click handling failed")
+                log.exception("tray window restore failed")
 
-        ni.BalloonTipClicked += _clicked
+        def _open_clicked(_s, _e) -> None:
+            _show_window()
+            log.info("tray open requested")
+
+        def _balloon_clicked(_s, _e) -> None:
+            _show_window(navigate_paper=True)
+            log.info("balloon clicked -> #/paper")
+
+        def _test_clicked(_s, _e) -> None:
+            # Deliberately go through the normal balloon path: it marshals
+            # back onto the WinForms UI thread and is the same code used for
+            # real condition-order notifications.
+            _tray_balloon(holder, TEST_BALLOON_TITLE, TEST_BALLOON_BODY)
+
+        def _quit_clicked(_s, _e) -> None:
+            try:
+                log.info("tray quit requested")
+                # pywebview's winforms destroy_window() invokes Form.Close(),
+                # so this takes the same closing/closed path as the window's
+                # close button; webview.start() then returns and main()'s
+                # finally block stops the backend and disposes the tray icon.
+                win.destroy()
+            except Exception:
+                log.exception("tray quit failed")
+
+        # Menu items and event subscriptions are all created here, on the
+        # WebView2/WinForms UI thread. Python delegates are retained in the
+        # holder as well as by the native menu/event subscriptions.
+        menu = ContextMenuStrip()
+        actions = {
+            "open": _open_clicked,
+            "test_notification": _test_clicked,
+            "quit": _quit_clicked,
+        }
+        handlers = []
+        for label, action in _tray_menu_spec():
+            item = ToolStripMenuItem(label)
+            handler = actions[action]
+            item.Click += handler
+            handlers.append(handler)
+            menu.Items.Add(item)
+        ni.ContextMenuStrip = menu
+        ni.MouseDoubleClick += _open_clicked
+        ni.BalloonTipClicked += _balloon_clicked
+        ni.Visible = True
+
         holder["ni"] = ni
+        holder["menu"] = menu
+        holder["menu_handlers"] = handlers + [_open_clicked, _balloon_clicked]
         holder["win"] = win
         log.info("tray icon ready")
 
@@ -354,11 +445,12 @@ def _setup_tray(win, icon_path: Path) -> dict:
 
 
 def _tray_balloon(holder: dict, title: str, body: str,
-                  kind: str = "info") -> None:
+                  kind: str = "info") -> bool:
+    """Queue a tray balloon; True when it reached the UI thread."""
     ni = holder.get("ni")
     win = holder.get("win")
     if ni is None or win is None:
-        return
+        return False
     log = logging.getLogger(__name__)
 
     def _show() -> None:
@@ -372,10 +464,11 @@ def _tray_balloon(holder: dict, title: str, body: str,
         # onto it (cross-thread access can hang the WinForms loop).
         if _ui_invoke(win, _show, timeout=10.0):
             log.info("notify [%s] %s", title, body)
-        else:
-            log.warning("balloon skipped: UI thread busy")
+            return True
+        log.warning("balloon skipped: UI thread busy")
     except Exception:
         log.exception("balloon failed")
+    return False
 
 
 def _dispose_tray(win, holder: dict) -> None:
@@ -385,6 +478,9 @@ def _dispose_tray(win, holder: dict) -> None:
 
     def _d() -> None:
         ni.Visible = False
+        menu = holder.get("menu")
+        if menu is not None:
+            menu.Dispose()
         ni.Dispose()
     try:
         _ui_invoke(win, _d, timeout=5.0)
@@ -492,6 +588,11 @@ def main() -> None:
             tray_holder.update(_setup_tray(win, icon))
         except Exception:
             log.exception("tray setup failed; notifications disabled")
+        else:
+            try:
+                _welcome_balloon_once(tray_holder)
+            except Exception:
+                log.exception("welcome balloon failed")
         try:
             _events_loop(url, tray_holder, stop_events, log)
         except Exception:

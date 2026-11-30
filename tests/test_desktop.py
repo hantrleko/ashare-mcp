@@ -116,6 +116,49 @@ def test_event_text():
                            "shares": 200, "error": "涨停"})
     assert (t, k) == ("条件单失败", "warn")
     assert "卖出" in b and "涨停" in b
+
+
+# ---------- tray menu / first-run balloon ----------
+
+def test_tray_menu_spec():
+    assert desktop._tray_menu_spec() == [
+        ("打开界面", "open"),
+        ("发送测试通知", "test_notification"),
+        ("退出", "quit"),
+    ]
+
+
+def test_welcome_balloon_once(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_balloon(holder, title, body, kind="info"):
+        calls.append((holder, title, body, kind))
+        return True
+
+    monkeypatch.setattr(desktop, "_tray_balloon", fake_balloon)
+    flag = tmp_path / "welcome_balloon.done"
+    holder = {"ni": object()}
+    assert desktop._welcome_balloon_once(holder, flag) is True
+    assert calls == [(holder, "A股研究台",
+                      "程序已在后台运行，条件单触发时会在这里通知", "info")]
+    assert flag.exists()
+    assert desktop._welcome_balloon_once(holder, flag) is False
+    assert len(calls) == 1
+
+
+def test_welcome_balloon_not_marked_when_tray_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(desktop, "_tray_balloon", lambda *a, **k: False)
+    flag = tmp_path / "welcome_balloon.done"
+    assert desktop._welcome_balloon_once({}, flag) is False
+    assert not flag.exists()
+
+
+def test_welcome_flag_path_uses_localappdata(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert desktop._welcome_flag_path() == \
+        tmp_path / "ashare-mcp" / "welcome_balloon.done"
+
+
 def test_event_recent_filter():
     from ashare_mcp.desktop import _recent
     evs = [{"at": "2026-11-23T10:00:00"},
