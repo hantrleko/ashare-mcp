@@ -129,12 +129,13 @@ export interface AppEvent {
 export interface ArenaPreview {
   state: "ready" | "running" | "missing";
   days?: number; dates?: string[];
-  series?: Record<"trend" | "momentum" | "bench", number[]>;
+  universe_mode?: "pit" | "current";
+  series?: Partial<Record<"trend" | "momentum" | "value" | "bench", number[]>>;
   stats?: Record<string, { total: number; max_dd: number }>;
-  latest?: Record<"trend" | "momentum",
+  latest?: Partial<Record<"trend" | "momentum" | "value",
                  { code: string; name: string; rank: number;
-                   metrics: Record<string, number>; note: string }[]>;
-  value_note?: string; caption?: string;
+                   metrics: Record<string, number>; note: string }[]>>;
+  value_note?: string | null; caption?: string;
 }
 
 export interface BreadthDist { range: string; count: number }
@@ -341,6 +342,10 @@ export const api = {
     req<{ data: AppEvent[]; now: string }>(
       `/events?since=${enc(since)}`),
   arenaPreview: () => req<ArenaPreview>("/arena/preview"),
+  historyStatus: () => req<HistoryStatus>("/history/status"),
+  historyBackfill: () =>
+    req<{ started: boolean }>("/history/backfill", post({})),
+  historyStop: () => req<unknown>("/history/stop", post({})),
   marketClock: () =>
     req<{ date: string; server_time: string; is_trading_day: boolean | null }>("/market-clock"),
 
@@ -414,6 +419,7 @@ export const api = {
 
 export interface FactorInfo {
   id: string; name: string; sign: number; desc: string;
+  needs?: "history";
 }
 
 export interface FactorJobIn {
@@ -426,6 +432,8 @@ export interface FactorJobIn {
   end_date?: string;
   freq?: string;
   quantiles?: number;
+  pit?: boolean;
+  impact_bps?: number;
 }
 
 export interface ICSummary {
@@ -436,7 +444,9 @@ export interface ICSummary {
 
 export interface FactorResult {
   params: Record<string, unknown>;
-  universe: { count: number; dropped: string[] };
+  universe: { count: number; dropped: string[]; mode?: "pit" | "current";
+              delisted_in_sample?: string[] };
+  costs?: FactorCosts;
   dates_used: string[];
   dates_dropped_small: string[];
   ic_series: { date: string; ic: number | null; rank_ic: number | null; n: number }[];
@@ -449,6 +459,21 @@ export interface FactorResult {
   notes: string[];
 }
 
+export interface FactorCosts {
+  buy: number; sell: number; impact_bps: number; roundtrip: number;
+  top_avg_cost: number | null;
+  top_annual_gross: number | null; top_annual_net: number | null;
+  ls_annual_gross: number | null; ls_annual_net: number | null;
+}
+export interface HistoryStatus {
+  built: boolean; snapshots: number; first: string | null; last: string | null;
+  members_synced: number; members_failed: number;
+  synced_through: string | null; size_mb: number; exchange_note: string;
+  can_sync: boolean;
+  job: { state: "idle" | "running" | "done" | "stopped" | "error";
+         phase: string; done: number; total: number; error: string | null;
+         started_at: string | null; finished_at: string | null };
+}
 export interface FactorJobState {
   job_id: string;
   state: "queued" | "running" | "done" | "failed";

@@ -397,11 +397,25 @@ def _maybe_prewarm(today_iso: str) -> bool:
     return True
 
 
+def _maybe_history_update(now: datetime) -> bool:
+    """Evening incremental sync of the BaoStock history DB (only once it
+    has been built by a user-started backfill). Returns True if started."""
+    from ..data import history
+    today = now.date().isoformat()
+    if (now.weekday() >= 5 or now.strftime("%H:%M") < history.UPDATE_AFTER
+            or _state.get("last_history_date") == today
+            or history.job.running() or not history.available()):
+        return False
+    _state["last_history_date"] = today
+    return history.job.start()
+
+
 def _loop() -> None:
     while True:
         try:
             now = _now()
             _maybe_prewarm(now.date().isoformat())
+            _maybe_history_update(now)
             if _in_session(now):
                 trigger_tick()
             elif now.time() >= dtime(15, 35) and now.weekday() < 5 \

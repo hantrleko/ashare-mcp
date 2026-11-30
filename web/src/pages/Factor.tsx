@@ -4,13 +4,13 @@ import { useSearchParams } from "react-router-dom";
 import { HistogramSeries, LineSeries } from "lightweight-charts";
 import {
   api, type FactorInfo, type FactorJobIn, type FactorJobState,
-  type FactorResult,
+  type FactorResult, type HistoryStatus,
 } from "../api";
 import { Card, EmptyState, ErrorBanner, Spinner } from "../components/ui";
 import { useChart } from "../components/chart";
 import { Field, M, inp, toDay } from "../components/bt_shared";
 import { DOWN, UP, fmtPct, signedClass } from "../format";
-import { FlaskConical, Minus, Plus } from "lucide-react";
+import { Database, FlaskConical, Minus, Plus } from "lucide-react";
 import { cssVar } from "../theme";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
@@ -45,6 +45,8 @@ export default function Factor() {
   const [end, setEnd] = useState(new Date().toISOString().slice(0, 10));
   const [freq, setFreq] = useState("M");
   const [q, setQ] = useState(5);
+  const [impact, setImpact] = useState(0);
+  const [hist, setHist] = useState<HistoryStatus | null>(null);
   const [job, setJob] = useState<FactorJobState | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const timer = useRef<number | null>(null);
@@ -62,7 +64,14 @@ export default function Factor() {
     universe_size: size,
     symbols: universe === "custom" ? symList : null,
     start_date: start, end_date: end, freq, quantiles: q,
+    impact_bps: impact,
   };
+  const pitReady = !!hist?.built && universe === "top_cap"
+    && freq === "M" && size <= 300;
+  const needsHist = (id: string) =>
+    factors.find((f) => f.id === id)?.needs === "history";
+  const usesHist = mode === "composite"
+    ? comp.some((c) => needsHist(c.factor)) : needsHist(factor);
 
   const poll = (id: string) => {
     api.factorJob(id).then((j) => {
@@ -92,6 +101,7 @@ export default function Factor() {
     <div className="space-y-4">
       <PageIntro page="factor" />
       <PrewarmLine />
+      <HistoryCard onStatus={setHist} />
       <Card title="因子检验" extra={
         <span className="text-xs text-slate-500">截面 IC · 分位组合 · 多空</span>}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -107,7 +117,11 @@ export default function Factor() {
               <select className={inp} value={factor}
                 onChange={(e) => setFactor(e.target.value)}>
                 {factors.map((f) => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
+                  <option key={f.id} value={f.id}
+                    disabled={f.needs === "history" && !hist?.built}>
+                    {f.name}{f.needs === "history" && !hist?.built
+                      ? "（需历史库）" : ""}
+                  </option>
                 ))}
               </select>
             </Field>
@@ -180,6 +194,10 @@ export default function Factor() {
               <option value="W">周度</option>
             </select>
           </Field>
+          <Field label={<>冲击成本 = {impact} bp（单边）<InfoTip term="交易成本" /></>}>
+            <input type="range" min={0} max={50} step={5} value={impact}
+              onChange={(e) => setImpact(+e.target.value)} className="w-full" />
+          </Field>
           <Field label={`分组数 = ${q}`}>
             <input type="range" min={3} max={10} value={q}
               onChange={(e) => setQ(+e.target.value)} className="w-full" />
@@ -187,7 +205,8 @@ export default function Factor() {
         </div>
         <div className="mt-3 flex items-center gap-3">
           <Button onClick={submit} disabled={!!running || !validCustom
-            || (mode === "composite" && comp.length === 0)}
+            || (mode === "composite" && comp.length === 0)
+            || (usesHist && !pitReady)}
             className="px-4">
             {running ? "运行中…" : "开始检验"}
           </Button>
@@ -230,6 +249,11 @@ export default function Factor() {
             </div>
           )}
         </div>
+        {usesHist && !pitReady && (
+          <div className="mt-2 text-xs text-amber-500">
+            估值类因子需要历史库，且只支持“市值前 N（≤300）· 月度调仓”。
+          </div>
+        )}
         {job?.state === "failed" && (
           <div className="mt-3 rounded border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
             {job.error}
@@ -282,7 +306,13 @@ function Results({ res }: { res: FactorResult }) {
         {" · "}有效调仓日 {res.dates_used.length}
         {res.dates_dropped_small.length > 0 &&
           ` · 样本不足剔除 ${res.dates_dropped_small.length} 期`}
+        {" · "}选股方式：
+        {res.universe.mode === "pit"
+          ? <>按当时市值<InfoTip term="按时点选股" />
+              {` · 期间退市 ${res.universe.delisted_in_sample?.length ?? 0} 只`}</>
+          : <>按今天市值<InfoTip term="幸存者偏差" /></>}
       </div>
+      {res.costs && <CostCard res={res} topQ={topQ} />}
 
       <Card title={<>RankIC（柱）与累计 RankIC（线）<InfoTip term="RankIC" /></>}>
         <RankICChart res={res} />
@@ -313,6 +343,99 @@ function Results({ res }: { res: FactorResult }) {
         </Button>
       </Card>
     </>
+  );
+}
+
+function CostCard({ res, topQ }: { res: FactorResult; topQ: string }) {
+  const c = res.costs!;
+  const pct = (v: number | null) => fmtPct(v == null ? null : v * 100);
+  return (
+    <Card title={<>扣费前后对比<InfoTip term="交易成本" /></>}>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <M label={`${topQ} 年化（扣费前）`} v={pct(c.top_annual_gross)}
+          cls={signedClass(c.top_annual_gross)} />
+        <M label={`${topQ} 年化（扣费后）`} v={pct(c.top_annual_net)}
+          cls={signedClass(c.top_annual_net)} />
+        <M label="多空年化（扣费前）" v={pct(c.ls_annual_gross)}
+          cls={signedClass(c.ls_annual_gross)} />
+        <M label="多空年化（扣费后）" v={pct(c.ls_annual_net)}
+          cls={signedClass(c.ls_annual_net)} />
+        <M label={`${topQ} 每期平均成本`}
+          v={c.top_avg_cost == null ? "—" : `${(c.top_avg_cost * 100).toFixed(3)}%`} />
+      </div>
+      <div className="mt-2 text-xs text-muted-foreground">
+        双边费率 {(c.roundtrip * 100).toFixed(3)}%（含冲击成本 {c.impact_bps} bp×2）
+      </div>
+    </Card>
+  );
+}
+
+const PHASES: Record<string, string> = {
+  securities: "股票列表", snapshots: "月末全市场快照", members: "成分股日线",
+};
+
+/** BaoStock 历史库：状态、启动/停止回填。 */
+function HistoryCard({ onStatus }: { onStatus: (s: HistoryStatus) => void }) {
+  const [st, setSt] = useState<HistoryStatus | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+  const load = () => api.historyStatus().then((s) => { setSt(s); onStatus(s); })
+    .catch(setErr);
+  useEffect(() => {
+    load();
+    const id = window.setInterval(load, 15000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!st) return null;
+  const j = st.job;
+  const running = j.state === "running";
+  return (
+    <Card title={<span className="inline-flex items-center gap-1.5">
+      <Database className="size-4" aria-hidden />历史库（按时点选股 · 估值因子）
+      <InfoTip term="按时点选股" /></span>}>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+        <span>状态：{running ? "同步中"
+          : st.built ? "已就绪" : st.snapshots ? "未完成" : "未建立"}</span>
+        {st.snapshots > 0 && <span>月末快照 {st.snapshots} 个（{st.first} ~ {st.last}）</span>}
+        {st.members_synced > 0 && <span>成分股日线 {st.members_synced} 只
+          {st.members_failed > 0 && `，失败 ${st.members_failed} 只`}</span>}
+        {st.synced_through && <span>截至 {st.synced_through}</span>}
+        {st.size_mb > 0 && <span>{st.size_mb} MB</span>}
+        <span>{st.exchange_note}</span>
+      </div>
+      {running && (
+        <div className="mt-2">
+          <div className="mb-1 text-xs text-muted-foreground">
+            {PHASES[j.phase] ?? j.phase} {j.done}/{j.total}
+          </div>
+          <div className="h-1.5 overflow-hidden rounded bg-muted">
+            <div className="h-full bg-accent transition-all"
+              style={{ width: j.total ? `${(j.done / j.total) * 100}%` : "5%" }} />
+          </div>
+        </div>
+      )}
+      {j.state === "error" && j.error && (
+        <div className="mt-2 text-xs text-red-400">上次同步失败：{j.error}</div>
+      )}
+      {!st.built && !running && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          首次建库从 BaoStock 拉取 2016 年起每个月末的全市场快照，以及曾进入流通市值前 300 的股票的日线（含已退市），约需数小时，可随时停止、下次接着跑；之后每个交易日 18:30 后自动增量更新。
+        </p>
+      )}
+      <div className="mt-2 flex gap-2">
+        {running ? (
+          <Button variant="outline" size="sm"
+            onClick={() => api.historyStop().then(load).catch(setErr)}>停止</Button>
+        ) : (
+          <Button variant="outline" size="sm" disabled={!st.can_sync}
+            title={st.can_sync ? "" : "另一个进程负责同步"}
+            onClick={() => api.historyBackfill().then(load).catch(setErr)}>
+            {st.built ? "立即同步" : st.snapshots ? "继续建库" : "开始建库"}
+          </Button>
+        )}
+      </div>
+      <ErrorBanner error={err} />
+    </Card>
   );
 }
 

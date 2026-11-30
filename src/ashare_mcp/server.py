@@ -659,24 +659,33 @@ def factor_test(factor: str = "mom_20",
                 universe_size: int = 100,
                 symbols: list[str] | None = None,
                 start_date: str = "", end_date: str = "",
-                freq: str = "M", quantiles: int = 5) -> dict[str, Any]:
+                freq: str = "M", quantiles: int = 5,
+                pit: bool = True,
+                impact_bps: float = 0.0) -> dict[str, Any]:
     """Backtest a single factor or composite on a daily panel.
 
     factor: mom_20 | mom_60 | mom_120_skip20 | rev_5 | vol_20 | vol_60 |
-    turn_20 | amihud_20 | maxret_20 (see get_industry_peers notes for
-    data caveats). composite: [{factor, sign: +1|-1}] overrides factor.
-    universe_size: top-N stocks by current mkt_cap (20-300, survivorship
-    / look-ahead biased — research only); or pass symbols (20-300 codes,
-    overrides universe_size). freq: W|M rebalance. quantiles: 3-10.
+    turn_20 | amihud_20 | maxret_20, plus valuation/size factors
+    ep | bp | sp | cfp | size (need the BaoStock history DB; values lagged
+    one trading day). composite: [{factor, sign: +1|-1}] overrides factor.
+    universe_size: top-N by float cap (20-300). If the history DB is built,
+    freq=M and pit=True, the universe is picked point-in-time at each
+    month-end (excl. suspended / ST that day / new listings / BSE, incl.
+    later-delisted stocks) and result.universe.mode == "pit"; otherwise
+    it is today's top-N ("current", survivorship biased). symbols (20-300
+    codes) overrides universe_size. freq: W|M. quantiles: 3-10.
+    impact_bps: extra one-way impact cost for the net-of-cost figures.
     Runs synchronously (kline loading may take minutes). Returns IC /
-    RankIC summaries, quantile annualized returns, LS, IC decay, notes.
+    RankIC summaries, quantile annualized returns, LS, gross vs net costs,
+    IC decay, notes.
     """
     try:
         from .research.factors import jobs
         params = {"factor": factor, "composite": composite,
                   "universe_size": universe_size,
                   "start_date": start_date, "end_date": end_date,
-                  "freq": freq, "quantiles": quantiles}
+                  "freq": freq, "quantiles": quantiles, "pit": pit,
+                  "impact_bps": impact_bps}
         if symbols:
             params["universe"] = "custom"
             params["symbols"] = symbols
@@ -694,6 +703,7 @@ def factor_test(factor: str = "mom_20",
                         "rank_ic_summary": r["rank_ic_summary"],
                         "quantile_annual": r["quantile_annual"],
                         "top_turnover": r["top_turnover"],
+                        "costs": r.get("costs"),
                         "ic_decay": r["ic_decay"], "notes": r["notes"]}
             if st["state"] == "failed":
                 return {"error": st["error"]}

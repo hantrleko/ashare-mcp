@@ -18,7 +18,9 @@ import numpy as np
 import pandas as pd
 
 from ..data import akshare_data as ad
+from ..data import history
 from ..data.facade import market_data
+from ..trading.paper import COMMISSION_RATE, STAMP_TAX_SELL, TRANSFER_FEE
 from ..utils import normalize_symbol
 
 FACTOR_INFO: list[dict[str, Any]] = [
@@ -40,8 +42,22 @@ FACTOR_INFO: list[dict[str, Any]] = [
      "desc": "mean(|r|/成交额)×1e8(≥15日)，非流动性溢价"},
     {"id": "maxret_20", "name": "20日最大日收益", "sign": -1,
      "desc": "近20日最大单日涨幅(≥15日)，彩票效应取负向"},
+    # valuation / size: need the point-in-time history DB; values are
+    # lagged one trading day (BaoStock may switch TTM earnings on the
+    # announcement day itself, often published after the close)
+    {"id": "ep", "name": "EP(盈利收益率)", "sign": 1, "needs": "history",
+     "desc": "1/PE-TTM（前一交易日），亏损为负；高EP=便宜"},
+    {"id": "bp", "name": "BP(账面市值比)", "sign": 1, "needs": "history",
+     "desc": "1/PB-MRQ（前一交易日），净资产为负时剔除"},
+    {"id": "sp", "name": "SP(营收市值比)", "sign": 1, "needs": "history",
+     "desc": "1/PS-TTM（前一交易日）"},
+    {"id": "cfp", "name": "CFP(现金流市值比)", "sign": 1, "needs": "history",
+     "desc": "1/PCF-TTM（前一交易日），经营现金流为负时为负"},
+    {"id": "size", "name": "规模(小市值)", "sign": 1, "needs": "history",
+     "desc": "-ln(流通市值)（前一交易日）；值越大市值越小"},
 ]
 FACTOR_IDS = {f["id"] for f in FACTOR_INFO}
+HISTORY_FACTORS = {f["id"] for f in FACTOR_INFO if f.get("needs")}
 
 MIN_BARS = 130          # drop symbols with fewer total bars
 MIN_STOCKS = 20         # drop rebalance dates with fewer included stocks
@@ -53,8 +69,19 @@ DECAY_LAGS = 6
 
 NOTE_TOP_CAP = ("股票池按当前市值选取，存在幸存者偏差与前视偏差"
                 "（历史上未进入前N的股票被排除）")
-NOTE_COST = "未计交易成本与冲击成本；收益为收盘价到收盘价，前复权"
-NOTE_VALUATION = "估值类因子（PE/PB/市值）缺少时点数据，暂不提供"
+NOTE_PIT = ("股票池按每个调仓日当时的流通市值选取（剔除当日停牌、当日ST、"
+            "上市不足约60个交易日及北交所），含后来退市的股票；数据来自"
+            "BaoStock 历史库")
+NOTE_DELIST = ("期间退市的股票按退市前最后收盘价计算收益，实际持有人退市后"
+               "往往继续亏损，结果仍偏乐观")
+NOTE_COST = ("收益为收盘价到收盘价；“扣费后”按每期换手扣除双边佣金"
+             "0.025%、卖出印花税0.05%、过户费0.001%与冲击成本（参数），"
+             "未计最低5元佣金与做空成本")
+NOTE_VALUATION = "估值类因子需要历史库（月度调仓、市值前N），当前不可用"
+
+# one-way fee for buying / selling a unit notional (paper-trading constants)
+BUY_COST = COMMISSION_RATE + TRANSFER_FEE
+SELL_COST = COMMISSION_RATE + STAMP_TAX_SELL + TRANSFER_FEE
 
 # ---------------------------------------------------------------- panels
 
@@ -163,10 +190,70 @@ def _load_panel(univ: list[tuple[str, str]], start: str, end: str,
     return panel
 
 
+def _pit_ok(params: dict[str, Any]) -> bool:
+    """Point-in-time mode: history DB built + monthly top_cap <= 300."""
+    return (params.get("pit", True) is not False
+            and params.get("universe", "top_cap") == "top_cap"
+            and str(params.get("freq", "M")).upper() == "M"
+            and int(params.get("universe_size", 100)) <= history.MEMBER_TOP
+            and history.available())
+
+
+def _load_pit_panel(n: int, start: str, end: str,
+                    progress: Callable[[int, int, str], None] | None
+                    ) -> dict[str, Any]:
+    """Panel + per-month-end membership from the history DB."""
+    key = ("pit", n, start, end, history.status().get("synced_through"))
+    hit = _cached(_panel_cache, key)
+    if hit is not None:
+        return hit
+    if progress:
+        progress(0, 1, "universe")
+    snaps = [d for d in history.snapshot_dates() if start <= d <= end]
+    membership = {d: history.universe_as_of(d, n) for d in snaps}
+    codes = list(dict.fromkeys(c for m in membership.values() for c in m))
+    if progress:
+        progress(0, 1, "kline")
+    warm = (pd.Timestamp(start) - timedelta(days=WARMUP_DAYS)
+            ).strftime("%Y-%m-%d")
+    p = history.panel(codes, warm, end)
+    close = p["close_hfq"]
+    panel = {"close": close, "amount": p["amount"], "turnover": p["turn"],
+             "extra": {k: p[k] for k in ("pe_ttm", "pb_mrq", "ps_ttm",
+                                         "pcf_ttm", "float_cap")},
+             "membership": {pd.Timestamp(d): set(m)
+                            for d, m in membership.items()},
+             "out_dates": history.out_dates(codes),
+             "dropped": [c for c in codes if c not in close.columns]}
+    if progress:
+        progress(len(codes), len(codes), "kline")
+    _put_cached(_panel_cache, key, panel, cap=6)
+    return panel
+
+
 # ---------------------------------------------------------------- factors
 
+def _lagged(df: pd.DataFrame) -> pd.DataFrame:
+    """Value known at the previous trading day (ffill over suspensions)."""
+    return df.ffill().shift(1)
+
+
 def factor_frame(name: str, close: pd.DataFrame, amount: pd.DataFrame,
-                 turn: pd.DataFrame) -> pd.DataFrame:
+                 turn: pd.DataFrame,
+                 extra: dict[str, pd.DataFrame] | None = None
+                 ) -> pd.DataFrame:
+    if name in HISTORY_FACTORS:
+        if not extra:
+            raise ValueError(NOTE_VALUATION)
+        if name == "size":
+            cap = _lagged(extra["float_cap"])
+            return -np.log(cap.where(cap > 0))
+        col, positive = {"ep": ("pe_ttm", False), "bp": ("pb_mrq", True),
+                         "sp": ("ps_ttm", True),
+                         "cfp": ("pcf_ttm", False)}[name]
+        v = _lagged(extra[col])
+        v = v.where(v > 0) if positive else v.where(v != 0)
+        return 1.0 / v
     ret = close / close.shift(1) - 1
     if name == "mom_20":
         return close / close.shift(20) - 1
@@ -192,7 +279,9 @@ def factor_frame(name: str, close: pd.DataFrame, amount: pd.DataFrame,
 
 def composite_frame(components: list[dict[str, Any]],
                     close: pd.DataFrame, amount: pd.DataFrame,
-                    turn: pd.DataFrame) -> pd.DataFrame:
+                    turn: pd.DataFrame,
+                    extra: dict[str, pd.DataFrame] | None = None
+                    ) -> pd.DataFrame:
     """Mean of direction-adjusted cross-sectional percentile ranks."""
     if not components:
         raise ValueError("composite 需要至少一个因子")
@@ -204,7 +293,7 @@ def composite_frame(components: list[dict[str, Any]],
             raise ValueError(f"unknown factor: {fid}")
         if sign not in (1, -1):
             raise ValueError("sign 须为 ±1")
-        f = factor_frame(fid, close, amount, turn)
+        f = factor_frame(fid, close, amount, turn, extra)
         r = f.rank(axis=1, pct=True)
         ranks.append(r if sign == 1 else 1 - r)
     mask = ranks[0].notna()
@@ -263,6 +352,8 @@ def _validate(params: dict[str, Any]) -> None:
                 raise ValueError("sign 须为 ±1")
     elif fid not in FACTOR_IDS:
         raise ValueError(f"unknown factor: {fid}")
+    if not 0 <= float(params.get("impact_bps", 0) or 0) <= 100:
+        raise ValueError("impact_bps 需为 0–100")
     if str(params.get("freq", "M")).upper() not in ("W", "M"):
         raise ValueError("freq 须为 W|M")
     if not 3 <= int(params.get("quantiles", 5)) <= 10:
@@ -290,23 +381,46 @@ def run_test(params: dict[str, Any],
         ).strftime("%Y-%m-%d")
     end = params.get("end_date") or today
 
-    if progress:
-        progress(0, 1, "universe")
-    univ = _pick_universe(params.get("universe", "top_cap"),
-                          int(params.get("universe_size", 100)),
-                          params.get("symbols"))
-    panel = _load_panel(univ, start, end, progress)
+    used = {c.get("factor") for c in composite} if composite else {fid}
+    pit = _pit_ok(params)
+    if used & HISTORY_FACTORS and not pit:
+        raise ValueError(NOTE_VALUATION)
+    impact = float(params.get("impact_bps", 0) or 0) / 1e4
+    n = int(params.get("universe_size", 100))
+    if pit:
+        panel = _load_pit_panel(n, start, end, progress)
+    else:
+        if progress:
+            progress(0, 1, "universe")
+        univ = _pick_universe(params.get("universe", "top_cap"), n,
+                              params.get("symbols"))
+        panel = _load_panel(univ, start, end, progress)
     close, amount, turn = panel["close"], panel["amount"], panel["turnover"]
+    extra = panel.get("extra")
+    membership: dict[pd.Timestamp, set[str]] | None = panel.get("membership")
+    snap_ts = sorted(membership) if membership else []
+    outs = panel.get("out_dates") or {}
+    # a stock that delists mid-period keeps its last close (see NOTE_DELIST)
+    close_end = close.ffill() if pit else close
+
+    def members_at(t: pd.Timestamp) -> set[str] | None:
+        if membership is None:
+            return None
+        import bisect
+        i = bisect.bisect_right(snap_ts, t) - 1
+        if i < 0 or (t - snap_ts[i]).days > history.SNAP_MAX_GAP:
+            return set()
+        return membership[snap_ts[i]]
 
     if progress:
         progress(0, 1, "factor")
     if composite:
-        f = composite_frame(composite, close, amount, turn)
+        f = composite_frame(composite, close, amount, turn, extra)
         fname = "composite"
     else:
         if fid not in FACTOR_IDS:
             raise ValueError(f"unknown factor: {fid}")
-        f = factor_frame(fid, close, amount, turn)
+        f = factor_frame(fid, close, amount, turn, extra)
         fname = fid
 
     if progress:
@@ -325,14 +439,35 @@ def run_test(params: dict[str, Any],
     group_dates: list[str] = []
     ls_ret: list[float] = []
     members_top: set[str] | None = None
+    members_bot: set[str] | None = None
     turnovers: list[float] = []
+    top_net: list[float] = []
+    ls_net: list[float] = []
+    cost_top: list[float] = []
+    delisted: set[str] = set()
+    roundtrip = BUY_COST + SELL_COST + 2 * impact
+
+    def _leg_cost(cur: set[str], prev: set[str] | None) -> float:
+        if not cur:
+            return 0.0
+        if prev is None:
+            return BUY_COST + impact          # initial build
+        tau = 1 - len(cur & prev) / len(cur)  # fraction replaced
+        return tau * roundtrip
 
     for k in range(len(rdates) - 1):
         t0, t1 = rdates[k], rdates[k + 1]
         fv = f.loc[t0]
-        fwd = close.loc[t1] / close.loc[t0] - 1
+        fwd = close_end.loc[t1] / close.loc[t0] - 1
         ok = fv.notna() & close.loc[t0].notna() & fwd.notna()
+        mem = members_at(t0)
+        if mem is not None:
+            ok &= fv.index.isin(list(mem))
         fv, fwd = fv[ok], fwd[ok]
+        if pit:
+            d0, d1 = t0.strftime("%Y-%m-%d"), t1.strftime("%Y-%m-%d")
+            delisted |= {c for c in fv.index
+                         if outs.get(c) and d0 < outs[c] <= d1}
         if len(fv) < MIN_STOCKS:
             dates_small.append(t0.strftime("%Y-%m-%d"))
             continue
@@ -355,9 +490,15 @@ def run_test(params: dict[str, Any],
             group_nav[i] *= 1 + r
         ls_ret.append(group_ret[q][-1] - group_ret[1][-1])
         cur = set(groups[groups == q].index)
+        bot = set(groups[groups == 1].index)
+        c_top = _leg_cost(cur, members_top)
+        c_bot = _leg_cost(bot, members_bot)
+        cost_top.append(c_top)
+        top_net.append(group_ret[q][-1] - c_top)
+        ls_net.append(ls_ret[-1] - c_top - c_bot)
         if members_top is not None and cur:
             turnovers.append(1 - len(cur & members_top) / len(cur))
-        members_top = cur
+        members_top, members_bot = cur, bot
 
     if len(dates_used) < 6:
         raise ValueError(
@@ -381,6 +522,26 @@ def run_test(params: dict[str, Any],
     ls_nav_end = float(ls_nav[-1]) if nper else 1.0
     quantile_annual["LS"] = (ls_nav_end ** (ppy / nper) - 1) if nper else None
 
+    def _navs(rets: list[float]) -> list[dict[str, Any]]:
+        return [origin] + [{"date": d, "nav": round(float(v), 6)}
+                           for d, v in zip(group_dates,
+                                           np.cumprod([1 + r for r in rets]))]
+
+    def _ann(rets: list[float]) -> float | None:
+        if not nper:
+            return None
+        return float(np.prod([1 + r for r in rets])) ** (ppy / nper) - 1
+
+    quantile_nav[f"Q{q}_net"] = _navs(top_net)
+    quantile_nav["LS_net"] = _navs(ls_net)
+    costs = {"buy": BUY_COST, "sell": SELL_COST, "impact_bps": impact * 1e4,
+             "roundtrip": roundtrip,
+             "top_avg_cost": float(np.mean(cost_top)) if cost_top else None,
+             "top_annual_gross": quantile_annual[f"Q{q}"],
+             "top_annual_net": _ann(top_net),
+             "ls_annual_gross": quantile_annual["LS"],
+             "ls_annual_net": _ann(ls_net)}
+
     # IC decay: rank IC of f(t_k) vs the L-th forward period
     decay: list[dict[str, Any]] = []
     for lag in range(1, DECAY_LAGS + 1):
@@ -388,8 +549,11 @@ def run_test(params: dict[str, Any],
         for k in range(len(rdates) - lag):
             t0, t1 = rdates[k], rdates[k + lag]
             fv = f.loc[t0]
-            fwd = close.loc[t1] / close.loc[t0] - 1
+            fwd = close_end.loc[t1] / close.loc[t0] - 1
             ok = fv.notna() & close.loc[t0].notna() & fwd.notna()
+            mem = members_at(t0)
+            if mem is not None:
+                ok &= fv.index.isin(list(mem))
             fv, fwd = fv[ok], fwd[ok]
             if len(fv) < MIN_STOCKS:
                 continue
@@ -402,9 +566,13 @@ def run_test(params: dict[str, Any],
                       "n": len(vals)})
 
     notes = []
-    if params.get("universe", "top_cap") == "top_cap":
+    if pit:
+        notes += [NOTE_PIT, NOTE_DELIST]
+    elif params.get("universe", "top_cap") == "top_cap":
         notes.append(NOTE_TOP_CAP)
-    notes += [NOTE_COST, NOTE_VALUATION]
+    notes.append(NOTE_COST)
+    if not pit:
+        notes.append(NOTE_VALUATION)
 
     result = {
         "params": {"factor": fname, "composite": composite,
@@ -412,9 +580,13 @@ def run_test(params: dict[str, Any],
                    "universe_size": int(params.get("universe_size", 100)),
                    "symbols": params.get("symbols"),
                    "start_date": start, "end_date": end,
-                   "freq": freq, "quantiles": q},
+                   "freq": freq, "quantiles": q,
+                   "impact_bps": impact * 1e4},
         "universe": {"count": close.shape[1],
+                     "mode": "pit" if pit else "current",
+                     "delisted_in_sample": sorted(delisted),
                      "dropped": panel["dropped"]},
+        "costs": costs,
         "dates_used": dates_used,
         "dates_dropped_small": dates_small,
         "ic_series": ic_rows,
@@ -522,12 +694,17 @@ def _norm_params(params: dict[str, Any]) -> dict[str, Any]:
         "end_date": params.get("end_date") or "",
         "freq": str(params.get("freq", "M")).upper(),
         "quantiles": int(params.get("quantiles", 5)),
+        "pit": params.get("pit", True) is not False,
+        "impact_bps": float(params.get("impact_bps", 0) or 0),
     }
 
 
 def _cache_key(params: dict[str, Any]) -> str:
     import json
-    return json.dumps(params, sort_keys=True, default=str)
+    hist = (history.status().get("synced_through")
+            if history.available() else None)
+    return json.dumps({**params, "_history": hist}, sort_keys=True,
+                      default=str)
 
 
 jobs = FactorJobs()

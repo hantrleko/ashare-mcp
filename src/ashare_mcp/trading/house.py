@@ -25,6 +25,7 @@ import pandas as pd
 
 from ..data import akshare_data as ad
 from ..data import calendar as cal
+from ..data import history
 from ..data.facade import market_data
 from .accounts import AccountStore
 from .paper import PaperAccount
@@ -325,7 +326,8 @@ def preview_backtest(
         lambda s, **kw: market_data.call("get_kline", s, **kw))
     get_index_kline = get_index_kline or (
         lambda s, **kw: market_data.call("get_index_kline", s, **kw))
-    if universe is None:
+    pit = universe is None and history.available()
+    if universe is None and not pit:
         uni = _universe()
         universe = [str(c) for c in uni["code6"]]
         names = {str(r.code6): str(r.name) for r in uni.itertuples()}
@@ -366,18 +368,61 @@ def preview_backtest(
         raise ValueError("预览区间不足")
 
     series: dict[str, list[tuple[str, float]]] = {}
-    for c in universe:
-        dc = _dated_closes(c, get_kline)
-        if dc:
-            series[c] = sorted(dc.items())
+    members: dict[str, set[str]] = {}
+    lag_val: dict[str, pd.DataFrame] = {}
+    if pit:
+        # universe as it was: latest month-end snapshot <= each signal date
+        members = {t: set(history.universe_as_of(t, UNIVERSE_N, max_gap=40))
+                   for t, _e, _x in periods}
+        codes = sorted(set().union(*members.values()))
+        warm = (date.fromisoformat(periods[0][0])
+                - timedelta(days=200)).isoformat()
+        p = history.panel(codes, warm, all_dates[-1],
+                          fields=("close_hfq", "pe_ttm", "pb_mrq"))
+        for c in p["close_hfq"].columns:
+            s = p["close_hfq"][c].dropna()
+            series[c] = [(d.strftime("%Y-%m-%d"), float(v))
+                         for d, v in s.items()]
+        # valuation known at the previous trading day (see factors.py)
+        lag_val = {k: p[k].ffill().shift(1) for k in ("pe_ttm", "pb_mrq")}
+        names = history.names(codes)
+    else:
+        for c in universe:
+            dc = _dated_closes(c, get_kline)
+            if dc:
+                series[c] = sorted(dc.items())
 
-    def nav_for(rule) -> tuple[list[float], list[dict[str, Any]]]:
+    def value_rule(t: str) -> list[dict[str, Any]]:
+        ts = pd.Timestamp(t)
+        mem = sorted(members.get(t, ()))
+        pe = lag_val["pe_ttm"].loc[:ts]
+        pb = lag_val["pb_mrq"].loc[:ts]
+        if pe.empty or not mem:
+            return []
+        pe_t = pe.iloc[-1].reindex(mem)
+        pb_t = pb.iloc[-1].reindex(mem)
+        spot = pd.DataFrame({"code6": mem, "name": [names.get(c, "")
+                                                    for c in mem],
+                             "pe_ttm": pe_t.values, "pb": pb_t.values})
+        spot["roe_est"] = (spot["pb"] / spot["pe_ttm"] * 100).where(
+            (spot["pb"] > 0) & (spot["pe_ttm"] > 0))
+        return _value_targets(spot)
+
+    def nav_for(rule, monthly: bool = False
+                ) -> tuple[list[float], list[dict[str, Any]]]:
         nav = [1.0]
         last_targets: list[dict[str, Any]] = []
+        last_month = None
         for t, entry, exit_ in periods:
-            closes = {c: _series_upto(pairs, t)
-                      for c, pairs in series.items()}
-            last_targets = rule(closes, names)
+            if rule is value_rule:
+                if not monthly or t[:7] != last_month:
+                    last_targets = value_rule(t)
+                    last_month = t[:7]
+            else:
+                closes = {c: _series_upto(pairs, t)
+                          for c, pairs in series.items()
+                          if not pit or c in members.get(t, ())}
+                last_targets = rule(closes, names)
             rets = []
             for tgt in last_targets:
                 c = tgt["code"]
@@ -391,15 +436,18 @@ def preview_backtest(
 
     trend_nav, trend_latest = nav_for(_trend_targets)
     mom_nav, mom_latest = nav_for(_momentum_targets)
+    value_nav, value_latest = (nav_for(value_rule, monthly=True)
+                               if pit else (None, []))
     bench_nav = [1.0]
     for t, entry, exit_ in periods:
         p0 = _close_le(bench, entry) or _close_le(bench, t)
         p1 = _close_le(bench, exit_) or p0
         bench_nav.append(bench_nav[-1] * (p1 / p0 if p0 else 1.0))
     out_dates = [periods[0][1]] + [x for _, _, x in periods]
-    return {
+    out = {
         "days": window_days,
         "dates": out_dates,
+        "universe_mode": "pit" if pit else "current",
         "series": {
             "trend": [round(v, 4) for v in trend_nav],
             "momentum": [round(v, 4) for v in mom_nav],
@@ -411,11 +459,22 @@ def preview_backtest(
             "bench": _nav_stats(bench_nav),
         },
         "latest": {"trend": trend_latest, "momentum": mom_latest},
-        "value_note": "低估值需实盘运行（无历史估值数据，无法回测）",
-        "caption": "周末收盘后选股、下一交易日收盘价成交、等权、未计交易"
-                   "成本；股票池为当前市值前300，存在幸存者偏差和前视偏"
-                   "差。仅用于了解规则特点。",
+        "value_note": None if pit else
+        "低估值需历史库（无历史估值数据，无法回测）",
+        "caption": (
+            "周末收盘后选股、下一交易日收盘价成交、等权、未计交易成本；"
+            "低估值每月首个周末调仓，估值取前一交易日。股票池按当时最近"
+            "一个月末的流通市值前300（剔除当日停牌、ST、新股），含后来"
+            "退市的股票。仅用于了解规则特点。" if pit else
+            "周末收盘后选股、下一交易日收盘价成交、等权、未计交易"
+            "成本；股票池为当前市值前300，存在幸存者偏差和前视偏"
+            "差。仅用于了解规则特点。"),
     }
+    if pit:
+        out["series"]["value"] = [round(v, 4) for v in value_nav]
+        out["stats"]["value"] = _nav_stats(value_nav)
+        out["latest"]["value"] = value_latest
+    return out
 
 
 def _preview_path():

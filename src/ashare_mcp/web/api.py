@@ -439,6 +439,8 @@ class FactorJobIn(BaseModel):
     end_date: str = ""
     freq: str = "M"
     quantiles: int = 5
+    pit: bool = True
+    impact_bps: float = 0.0
 
 
 @app.post("/api/factor/jobs")
@@ -677,6 +679,40 @@ def arena_revoke(account_id: str, request: Request) -> dict[str, Any]:
 def scheduler_status() -> dict[str, Any]:
     from . import scheduler
     return scheduler.status()
+
+
+def _history_admin(request: Request) -> None:
+    if PUBLIC and _role(request)[0] != "admin":
+        raise HTTPException(status_code=403, detail="admin only")
+
+
+@app.get("/api/history/status")
+def history_status() -> dict[str, Any]:
+    from ..data import history
+    from . import scheduler
+    st = history.status()
+    # only the scheduler-lock holder may sync (one BaoStock session per data dir)
+    st["can_sync"] = bool(scheduler.status().get("enabled"))
+    return st
+
+
+@app.post("/api/history/backfill")
+def history_backfill(request: Request) -> dict[str, Any]:
+    _history_admin(request)
+    from ..data import history
+    from . import scheduler
+    if not scheduler.status().get("enabled"):
+        raise HTTPException(409, "另一个进程负责调度与历史库同步，请在该进程中操作")
+    history.retry_failed()
+    return {"started": history.job.start(), "job": dict(history.job.state)}
+
+
+@app.post("/api/history/stop")
+def history_stop(request: Request) -> dict[str, Any]:
+    _history_admin(request)
+    from ..data import history
+    history.job.stop()
+    return {"job": dict(history.job.state)}
 
 
 @app.get("/api/events")

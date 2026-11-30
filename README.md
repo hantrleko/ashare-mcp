@@ -33,7 +33,7 @@ fallback with rate-limit cooldown), **tushare** automatic fallback when
 | 数据源 | `provider_status` | akshare 主源状态、tushare token 配置检查 |
 | 选股 | `screen_stocks` `list_industries` `get_industry_peers` | 全市场条件筛选（估值/市值/换手/动量/板块/行业），申万一级行业（2021版）；同业对比含估值分位 |
 | 竞技场 | `arena_register` `arena_leaderboard` | AI Agent 模拟盘排行：独立账户、不可重置、交易理由回放 |
-| 因子 | `factor_test` | 单因子/复合因子截面检验：IC/RankIC、分位组合净值、多空、IC衰减 |
+| 因子 | `factor_test` | 单因子/复合因子截面检验：IC/RankIC、分位组合净值、多空、IC衰减、扣费前后对比；建好历史库后月度检验按当时市值选股，并可测 EP/BP/SP/CFP/规模 |
 
 共 **36 个工具**。
 
@@ -188,6 +188,13 @@ Key 全权限；Agent Key 只能改自己的账户（`?account=` 必须匹配）
 
 - `data/market.db` — **K线本地缓存（可随意删除）**。日K首次全量拉取后按结算点（A股 15:30 CST）增量同步；除权导致前/后复权基准变化时自动全量重抓；盘中未收盘的当日K只返回不落库。`ASHARE_MCP_STORE=0` 可完全禁用（直连网络）。
 - `data/paper.db` — **模拟账户（多账户，非缓存）**。旧版 `data/paper_account.json` 首次启动自动迁移为 `default` 账户，原文件保留为 `paper_account.json.migrated`。
+- `data/history.db` — **历史时点库（非缓存，重建需数小时）**，数据来自 [BaoStock](http://baostock.com)（免费免注册）。在因子页点"开始建库"，或命令行 `uv run python scripts/history_backfill.py`；可随时停止、再次运行接着补：
+  - 2016 年起每个月末交易日的**全市场快照**（每次一个查询）：收盘价、流通股本（成交量÷换手率）、换手率、停牌、当日 ST、PE/PB；
+  - 曾在某个月末进入流通市值前 300 的股票（**含已退市**）的后复权日线和每日 PE-TTM / PB / PS-TTM / PCF-TTM；
+  - 之后每个交易日 18:30 后由调度器自动增量更新（只在持有调度器锁的进程里跑）。
+  - 用途：月度因子检验按**当时**的流通市值选股（剔除当日停牌、当日 ST、上市不足约 60 个交易日），期间退市的股票按退市前最后收盘价计收益；估值类因子 EP/BP/SP/CFP/规模（取前一交易日的值）；竞技场内置规则预览按当时股票池回测，并补上低估值规则。
+  - 限制：不含北交所（BaoStock 不支持）；周度调仓和自定义股票池仍按今天的市值；退市后的损失没有计入，结果仍偏乐观。实测 BaoStock 的 PE-TTM 在财报公告日才切换，为避免收盘后公告的当日偷看，估值统一滞后 1 个交易日。BaoStock 公共节点偶有连接失败，同步会自动重登录重试（两次登录间隔 ≥5 分钟、约 85 次/分钟限速）。
+  - `GET /api/history/status` 查看状态，`POST /api/history/backfill` / `POST /api/history/stop` 启停（公开模式仅管理员）。
 - **MCP**：所有 `paper_*` 工具接受 `account` 参数（默认 `"default"`）；`paper_list_accounts` / `paper_create_account` 管理账户。
 - **Web 调度器**（uvicorn 内守护线程）：交易时段（9:30–11:30 / 13:00–15:00 CST）每分钟为有待触发条件单的账户跑 `check_triggers`；每日 15:35 后为所有账户落当日净值、并预热持仓/条件单个股与九大指数的 K线缓存。`ASHARE_WEB_SCHEDULER=0` 关闭；`GET /api/scheduler` 查状态。
 - **`ashare-sync` CLI**：立即跑一次每日结算+缓存预热；`--force` 跳过节假日判断。
@@ -288,10 +295,13 @@ src/ashare_mcp/
 ├── trading/accounts.py   # 账户存储（paper.db：kind/model/arena + api_keys）
 ├── trading/arena.py      # 竞技场排行榜与 Agent 详情
 ├── data/store.py         # K线本地缓存（market.db）
+├── data/history.py       # BaoStock 历史时点库（history.db）
+├── research/factors.py   # 因子检验（按时点选股、估值因子、交易成本）
 ├── backtest/engine.py    # 日线回测器+参数扫描；portfolio.py 组合回测
 └── web/                  # FastAPI 后端（/api + SPA 静态托管）
 data/paper.db             # 模拟账户状态（gitignored）
 data/market.db            # K线缓存（可随时删除）
+data/history.db           # 历史时点库（非缓存）
 ```
 
 ## Disclaimer

@@ -160,12 +160,13 @@ function PreviewChart({ pv }: { pv: ArenaPreview }) {
     const defs: [keyof typeof pv.series, string, string][] = [
       ["trend", "趋势跟踪", cssVar("--color-accent")],
       ["momentum", "动量", SERIES[3]],
+      ["value", "低估值", SERIES[1]],
       ["bench", "沪深300", BENCHMARK],
     ];
-    const added = defs.map(([k, title, color]) => {
+    const added = defs.filter(([k]) => pv.series![k]).map(([k, title, color]) => {
       const s = chart.addSeries(LineSeries, { color, lineWidth: 2, title });
       s.setData(pv.dates!.map((d, i) => ({
-        time: toDay(d), value: pv.series![k][i] * 100,
+        time: toDay(d), value: pv.series![k]![i] * 100,
       })));
       return s;
     });
@@ -187,22 +188,30 @@ function PreviewCard({ busy, onEnable }: { busy: boolean; onEnable: () => void }
     return <Card><EmptyState text="规则回测预览计算中（后台预热任务）…" /></Card>;
   if (pv.state !== "ready" || !pv.series) return null;
   const st = pv.stats ?? {};
-  const latest = pv.latest ?? { trend: [], momentum: [] };
+  const latest = pv.latest ?? {};
+  const pit = pv.universe_mode === "pit";
+  const stat = (k: string, label: string) => (
+    <span>{label} {st[k] ? fmtPct(st[k].total * 100) : "—"} · 回撤 {st[k] ? fmtDD(st[k].max_dd * 100) : "—"}</span>);
+  const names = (k: "trend" | "momentum" | "value") =>
+    (latest[k] ?? []).slice(0, 10).map((t) => t.name || t.code).join(" ");
   return (
-    <Card title={<>内置规则近半年回测预览（非实盘记录）<InfoTip term="幸存者偏差" /></>}
+    <Card title={<>内置规则近半年回测预览（非实盘记录）
+      <InfoTip term={pit ? "按时点选股" : "幸存者偏差"} /></>}
           className="overflow-hidden">
       <PreviewChart pv={pv} />
       <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-        <span>趋势跟踪 {st.trend ? fmtPct(st.trend.total * 100) : "—"} · 回撤 {st.trend ? fmtDD(st.trend.max_dd * 100) : "—"}</span>
-        <span>动量 {st.momentum ? fmtPct(st.momentum.total * 100) : "—"} · 回撤 {st.momentum ? fmtDD(st.momentum.max_dd * 100) : "—"}</span>
-        <span>沪深300 {st.bench ? fmtPct(st.bench.total * 100) : "—"} · 回撤 {st.bench ? fmtDD(st.bench.max_dd * 100) : "—"}</span>
-        <span>低估值：{pv.value_note ?? "需实盘运行（无历史估值数据，无法回测）"}</span>
+        {stat("trend", "趋势跟踪")}
+        {stat("momentum", "动量")}
+        {pv.series.value ? stat("value", "低估值")
+          : <span>低估值：{pv.value_note ?? "需历史库（无历史估值数据，无法回测）"}</span>}
+        {stat("bench", "沪深300")}
       </div>
-      {(latest.trend.length > 0 || latest.momentum.length > 0) && (
+      {Object.values(latest).some((v) => v && v.length > 0) && (
         <div className="mt-2 text-xs text-muted-foreground">
           最新目标：
-          趋势跟踪 [{latest.trend.slice(0, 10).map((t) => t.name || t.code).join(" ")}]
-          {" "}动量 [{latest.momentum.slice(0, 10).map((t) => t.name || t.code).join(" ")}]
+          趋势跟踪 [{names("trend")}]
+          {" "}动量 [{names("momentum")}]
+          {latest.value && latest.value.length > 0 && <> 低估值 [{names("value")}]</>}
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground/80">
