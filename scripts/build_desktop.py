@@ -3,8 +3,10 @@
 Usage:
     uv run --extra desktop --group build python scripts/build_desktop.py
     uv run --extra desktop --group build python scripts/build_desktop.py --data-dir E:\\market
+    uv run --extra desktop --group build python scripts/build_desktop.py --no-data-dir
 
-Output: dist/desktop/ashare-desktop/  (+ ashare-desktop.json next to the exe)
+Output: dist/desktop/ashare-desktop/  (+ ashare-desktop.json next to the exe
+unless --no-data-dir is used)
 """
 from __future__ import annotations
 
@@ -28,11 +30,18 @@ def _folder_size(p: Path) -> float:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data-dir", default=DEFAULT_DATA_DIR,
-                    help="data dir written to ashare-desktop.json next to the exe")
+    ap.add_argument("--data-dir", default=None,
+                    help="data dir written to ashare-desktop.json next to the "
+                         f"exe (default: {DEFAULT_DATA_DIR})")
+    ap.add_argument("--no-data-dir", action="store_true",
+                    help="do not write ashare-desktop.json; the exe falls back "
+                         "to the per-user data dir (for redistributable builds)")
     ap.add_argument("--skip-web", action="store_true",
                     help="skip the npm build/static staging step")
     args = ap.parse_args()
+    if args.no_data_dir and args.data_dir:
+        ap.error("--data-dir and --no-data-dir are mutually exclusive")
+    data_dir = args.data_dir or DEFAULT_DATA_DIR
 
     t0 = time.time()
     if not args.skip_web:
@@ -51,12 +60,21 @@ def main() -> None:
         cwd=SPEC.parent, check=True)
 
     exe_dir = OUT / "ashare-desktop"
-    cfg = {"data_dir": args.data_dir}
-    (exe_dir / "ashare-desktop.json").write_text(
-        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    cfg_path = exe_dir / "ashare-desktop.json"
+    if args.no_data_dir:
+        # PyInstaller does not reliably remove extra files it did not create;
+        # a redistributable build must not keep a stale machine-local config.
+        cfg_path.unlink(missing_ok=True)
+    else:
+        cfg = {"data_dir": data_dir}
+        cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
     print(f"done in {time.time() - t0:.0f}s -> {exe_dir}")
     print(f"folder size: {_folder_size(exe_dir):.0f} MB")
-    print(f"data_dir: {args.data_dir}")
+    if args.no_data_dir:
+        print("data_dir: <per-user fallback; no ashare-desktop.json>")
+    else:
+        print(f"data_dir: {data_dir}")
 
 
 if __name__ == "__main__":

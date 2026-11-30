@@ -1,0 +1,154 @@
+name: Desktop release
+
+# Builds the Windows desktop onedir, a portable zip, and an Inno Setup
+# installer. Release runs attach both files to the published GitHub Release;
+# manual runs upload them as workflow artifacts instead.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the installer filename (for example 0.7.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.10.7"
+          enable-cache: true
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $v = "${{ inputs.version }}"
+          } else {
+            $v = "${{ github.ref_name }}"
+          }
+          $v = $v.Trim().TrimStart([char[]]@('v', 'V'))
+          if ($v -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z\.-]+)?$') {
+            throw "invalid version '$v' (expected semver such as 0.7.1)"
+          }
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: uv sync --locked --extra desktop --group build
+
+      - name: Build desktop onedir
+        run: uv run --no-sync python scripts/build_desktop.py --no-data-dir
+
+      - name: Verify redistributable payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -e dist/desktop/ashare-desktop/ashare-desktop.json ]; then
+            echo "::error::ashare-desktop.json must not exist in a --no-data-dir build"
+            exit 1
+          fi
+          python - <<'PY'
+          from pathlib import Path
+
+          root = Path("dist/desktop/ashare-desktop")
+          needle = b"Hermes"
+          hits = []
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+              overlap = b""
+              with path.open("rb") as f:
+                  while chunk := f.read(1024 * 1024):
+                      buf = overlap + chunk
+                      if needle in buf:
+                          hits.append(str(path))
+                          break
+                      overlap = buf[-(len(needle) - 1):]
+          if hits:
+              print("::warning::machine-specific string 'Hermes' found in redistributable payload")
+              print("Files containing 'Hermes':")
+              print("\n".join(hits[:50]))
+          else:
+              print("No 'Hermes' string found in redistributable payload")
+          PY
+
+      - name: Zip portable onedir
+        shell: pwsh
+        run: |
+          $zip = "dist\desktop\ashare-desktop-windows.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "dist\desktop\ashare-desktop" -DestinationPath $zip -CompressionLevel Optimal
+
+      - name: Install Inno Setup
+        id: inno
+        shell: pwsh
+        run: |
+          # Chocolatey's innosetup package is commonly used on windows-latest,
+          # but it lags upstream. Use the official immutable GitHub release,
+          # pinned by SHA-256, and extract it in Inno's portable mode instead.
+          $innoVersion = "6.7.4"
+          $innoUrl = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          $expected = "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+          $installer = Join-Path $env:RUNNER_TEMP "innosetup-$innoVersion.exe"
+          Invoke-WebRequest -Uri $innoUrl -OutFile $installer
+          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Inno Setup hash mismatch: got $actual" }
+          $innoDir = Join-Path $env:RUNNER_TEMP "inno-setup-$innoVersion"
+          & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PORTABLE=1 /CURRENTUSER /DIR="$innoDir" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup portable extraction failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path (Join-Path $innoDir "ISCC.exe"))) { throw "ISCC.exe missing after portable extraction" }
+          "INNO_DIR=$innoDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
+          INNO_DIR: ${{ steps.inno.outputs.INNO_DIR }}
+        run: |
+          $iscc = Join-Path $env:INNO_DIR "ISCC.exe"
+          & $iscc "/DAppVersion=$env:APP_VERSION" "packaging\ashare-desktop.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "dist\desktop\ashare-desktop-setup-$env:APP_VERSION.exe"
+          if (-not (Test-Path $setup)) { throw "expected installer missing: $setup" }
+
+      - name: Upload release assets
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/desktop/ashare-desktop-setup-*.exe
+            dist/desktop/ashare-desktop-windows.zip
+          fail_on_unmatched_files: true
+
+      - name: Upload manual-run artifacts
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ashare-desktop-${{ steps.version.outputs.APP_VERSION }}
+          path: |
+            dist/desktop/ashare-desktop-setup-*.exe
+            dist/desktop/ashare-desktop-windows.zip
+          if-no-files-found: error

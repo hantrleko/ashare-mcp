@@ -197,7 +197,7 @@ Key 全权限；Agent Key 只能改自己的账户（`?account=` 必须匹配）
 
 ## 桌面版（Windows）
 
-三种用法，数据一律在 `F:\Hermes\data`（与 Web 版共享）：
+三种用法。开发/本机打包默认数据在 `F:\Hermes\data`（与 Web 版共享）；没有 `ashare-desktop.json` 的发布版/安装版回退 `%APPDATA%\ashare-mcp\data`。
 
 **开发启动器** —— Edge 应用窗口（无标签栏），服务器沿用 8600，关窗不停服务：
 
@@ -219,9 +219,20 @@ uv run --extra desktop ashare-desktop
 
 ```powershell
 uv run --extra desktop --group build python scripts\build_desktop.py   # 可加 --data-dir
+uv run --extra desktop --group build python scripts\build_desktop.py --no-data-dir   # 发布用
 ```
 
-产物 `dist\desktop\ashare-desktop\ashare-desktop.exe`，旁边的 `ashare-desktop.json` 指定数据目录（默认 `F:\Hermes\data`，缺省回退 `%APPDATA%\ashare-mcp\data`，与安装版默认目录一致）。`scripts\make_shortcuts.ps1` 在桌面生成两个快捷方式。
+产物 `dist\desktop\ashare-desktop\ashare-desktop.exe`。默认在旁边的 `ashare-desktop.json` 写入数据目录（默认 `F:\Hermes\data`）；`--no-data-dir` 不写这个文件，exe 回退 `%APPDATA%\ashare-mcp\data`，避免把机器特定路径带进发布包。`scripts\make_shortcuts.ps1` 在桌面生成两个快捷方式。
+
+GitHub Release 的桌面资产包括 `ashare-desktop-windows.zip`（免安装 onedir）和 `ashare-desktop-setup-<version>.exe`（Inno Setup 安装包，安装到 `Program Files\ashare-desktop`，桌面图标默认不勾选）。发布构建由 `.github\workflows\desktop-release.yml` 完成，也可手动触发后下载 workflow artifact。
+
+托盘与通知：
+
+- 运行时系统托盘有 "A股研究台" 图标；首次启动会弹出一次后台运行提示。
+- 双击托盘图标，或右键菜单选 **打开界面**，恢复并前台显示窗口。
+- 右键菜单选 **发送测试通知**，通过与条件单相同的路径弹出测试气球，用来确认 Windows 通知确实可见。
+- 条件单成交/失败仍会弹出托盘气球；点气球会打开窗口并跳到模拟交易页。
+- 右键菜单选 **退出**，按正常关窗路径退出：停止自有后端、清理托盘图标；若只是附着到 8600 的已有服务，不会停止该服务。
 
 - 日志：`%LOCALAPPDATA%\ashare-mcp\logs\desktop.log`；WebView2 存储：`%LOCALAPPDATA%\ashare-mcp\webview`（自选股/主题等按 origin 持久化）。
 - **调度器锁**：同一数据目录下无论起几个进程，`data\scheduler.lock` 保证只有一个跑调度器；`GET /api/scheduler` 的 `reason` 会显示"另一个进程正在运行调度器"。
