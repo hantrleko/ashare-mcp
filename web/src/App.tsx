@@ -146,7 +146,7 @@ export default function App() {
                   </NavLink>
                 ))}
               </nav>
-              <div className="ml-auto flex items-center gap-2 sm:gap-3">
+              <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-3">
                 <AccountSwitcher />
                 <SearchBox className="hidden w-56 sm:block sm:w-72" />
                 <button
@@ -156,8 +156,7 @@ export default function App() {
                 >
                   <Search className="size-4" />
                 </button>
-                <KeyButton />
-                <BellButton />
+                <span className="hidden sm:contents"><KeyButton /><BellButton /></span>
                 <button
                   onClick={() => setHelpOpen(true)}
                   className={ICON_BTN}
