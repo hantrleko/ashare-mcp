@@ -18,7 +18,7 @@ function ema(values: (number | null)[], n: number): (number | null)[] {
   const out: (number | null)[] = new Array(values.length).fill(null);
   const k = 2 / (n + 1);
   let prev: number | null = null;
-  let seed = 0;
+  let seed: number;
   for (let i = 0; i < values.length; i++) {
     const v = values[i];
     if (v == null) continue;

@@ -91,6 +91,8 @@ function SingleBacktest({ sp }: { sp: URLSearchParams }) {
   const [res, setRes] = useState<BacktestResult | null>(null);
   const [bars, setBars] = useState<Bar[]>([]);
   const [err, setErr] = useState<unknown>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   const [busy, setBusy] = useState(false);
 
   const run = async () => {
@@ -110,7 +112,7 @@ function SingleBacktest({ sp }: { sp: URLSearchParams }) {
         }),
         api.kline(symbol, "daily", start, end, "qfq").catch(() => ({ data: [] as Bar[] })),
       ]);
-      setRes(bt);
+      if (aliveRef.current) setRes(bt);
       setBars(kl.data);
     } catch (e) { setErr(e); }
     finally { setBusy(false); }
@@ -127,7 +129,7 @@ function SingleBacktest({ sp }: { sp: URLSearchParams }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         信号在收盘产生、次日开盘成交（无未来函数）· 做多 · 含真实费用 · 低于最小交易额的交易跳过（清仓除外）
       </p>
       <Card title="回测参数">
@@ -185,7 +187,7 @@ function SingleBacktest({ sp }: { sp: URLSearchParams }) {
             <M label={<>Sharpe<InfoTip term="夏普" /></>} v={res.sharpe.toFixed(2)} />
             <M label={<>交易/胜率<InfoTip term="胜率" /></>} v={`${res.num_trades}笔 / ${res.win_rate != null ? (res.win_rate * 100).toFixed(0) + "%" : "—"}`} />
           </div>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-foreground">
             {res.symbol} · {res.start}–{res.end} · {res.bars}根K线 · 数据源 {res.source ?? "—"}
           </p>
 
@@ -262,7 +264,7 @@ function EquityVsBench({ res }: { res: BacktestResult }) {
   }, [chart, res]);
   return (
     <div>
-      <div className="mb-1 flex gap-4 text-xs text-slate-400">
+      <div className="mb-1 flex gap-4 text-xs text-muted-foreground">
         <span><span className="mr-1 inline-block h-0.5 w-4 bg-accent align-middle" />策略</span>
         <span><span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: BENCHMARK }} />买入持有</span>
       </div>

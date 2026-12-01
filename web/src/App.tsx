@@ -1,18 +1,21 @@
-import { Suspense, lazy, useState } from "react";
-import { HashRouter, NavLink, Route, Routes } from "react-router-dom";
+import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
+import { HashRouter, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
-  ArrowLeftRight, Bell, BellOff, CircleHelp, Ellipsis, FlaskConical,
+  ArrowLeftRight, CircleHelp, Ellipsis, FlaskConical,
   House, LineChart, Moon, Search, Sun, Trophy, Wallet, type LucideIcon,
 } from "lucide-react";
 import { AccountProvider } from "./account";
 import { AccountSwitcher } from "./components/AccountSwitcher";
 import { KeyButton } from "./components/KeyButton";
+import { BellButton } from "./components/BellButton";
 import { SearchBox } from "./components/SearchBox";
 import { ToastProvider } from "./components/Toast";
 import { MarketStatusPill } from "./components/liveness";
 import { getTheme, setTheme } from "./theme";
 import { GlossaryDialog } from "./components/HelpPanel";
 import { useEventWatcher } from "./hooks/useEvents";
+import { ErrorBoundary, clearChunkReloadFlag } from "./components/ErrorBoundary";
+import { Dialog } from "./components/Dialog";
 import Home from "./pages/Home";
 import { Skeleton } from "./components/ui";
 
@@ -79,41 +82,111 @@ const ICON_BTN =
   "rounded-md border border-border text-muted-foreground " +
   "transition-colors hover:bg-muted hover:text-foreground";
 
-function BellButton() {
-  const [perm, setPerm] = useState<NotificationPermission>(
-    typeof Notification === "undefined" ? "denied" : Notification.permission);
-  const inDesktop = typeof window !== "undefined" &&
-    Boolean((window as unknown as { pywebview?: unknown }).pywebview);
-  const Icon = perm === "granted" || inDesktop ? Bell : BellOff;
-  const label = inDesktop ? "桌面通知已开启（由程序发送）"
-    : perm === "granted" ? "条件单通知已开启"
-    : perm === "denied" ? "通知已被浏览器拒绝 — 请在地址栏站点设置中重新允许"
-    : "开启条件单通知";
-  return (
-    <button
-      onClick={() => {
-        if (inDesktop) return;
-        if (perm === "default" && typeof Notification !== "undefined")
-          Notification.requestPermission().then(setPerm);
-      }}
-      className={ICON_BTN}
-      aria-label={label}
-      title={label}
-    >
-      <Icon className="size-4" />
-    </button>
-  );
-}
-
 function EventWatcher() {
   useEventWatcher();
   return null;
 }
 
+/** Error boundary keyed by route: navigating away resets a crashed page. */
+function RouteBoundary({ children }: { children: ReactNode }) {
+  const loc = useLocation();
+  return <ErrorBoundary key={loc.pathname}>{children}</ErrorBoundary>;
+}
+
+function NotFound() {
+  return (
+    <div className="py-16 text-center">
+      <h2 className="text-base font-semibold text-foreground">页面不存在</h2>
+      <p className="mt-2 text-sm text-muted-foreground">这个地址没有对应的页面。</p>
+      <NavLink to="/"
+        className="mt-4 inline-block rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/85">
+        返回首页
+      </NavLink>
+    </div>
+  );
+}
+
+/** Ctrl+K command palette: stock search plus page shortcuts. */
+function Palette({ onClose }: { onClose: () => void }) {
+  const nav = useNavigate();
+  return (
+    <Dialog open onClose={onClose} align="top" title="跳转 / 搜索" className="max-w-md">
+      <SearchBox autoFocus onPick={(h) => { onClose(); nav(`/stock/${h.code}`); }} />
+      <div className="mt-3 grid grid-cols-3 gap-1.5">
+        {LINKS.map((l) => (
+          <button key={l.to} type="button"
+            onClick={() => { onClose(); nav(l.to); }}
+            className="cursor-pointer rounded-md border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+            {l.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground/70">
+        快捷键：/ 或 Ctrl+K 打开此面板，Esc 关闭
+      </p>
+    </Dialog>
+  );
+}
+
+function OfflineBanner() {
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    const on = (e: Event) => setOff((e as CustomEvent<boolean>).detail);
+    window.addEventListener("ashare:offline", on);
+    return () => window.removeEventListener("ashare:offline", on);
+  }, []);
+  if (!off) return null;
+  return (
+    <div role="alert"
+      className="border-b border-danger-line bg-danger-soft px-4 py-1.5 text-center text-xs text-danger">
+      无法连接后端服务 — 数据已停止更新，恢复后自动重连
+    </div>
+  );
+}
+
 export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+
+  // the app mounted fine — allow the next chunk-load failure to auto-reload
+  useEffect(() => { clearChunkReloadFlag(); }, []);
+
+  // global shortcuts: "/" focuses search, Ctrl+K opens the command palette
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (e.key === "/" && !typing) {
+        e.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  // mobile more-menu: close on outside tap, Esc, and route changes
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest?.("[data-moremenu]")) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
+
   return (
     <ToastProvider>
       <EventWatcher />
@@ -174,9 +247,11 @@ export default function App() {
               </div>
             )}
           </header>
+          <OfflineBanner />
 
           <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 pb-20 sm:pb-5">
             <Suspense fallback={<Skeleton rows={6} />}>
+            <RouteBoundary>
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/stock/:code" element={<Stock />} />
@@ -187,7 +262,9 @@ export default function App() {
               <Route path="/arena" element={<Arena />} />
               <Route path="/arena/:id" element={<ArenaAgent />} />
               <Route path="/factor" element={<Factor />} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
+            </RouteBoundary>
             </Suspense>
           </main>
 
@@ -215,21 +292,27 @@ export default function App() {
                 )}
               </NavLink>
             ))}
-            <button
-              onClick={() => setMoreOpen(!moreOpen)}
-              className="flex flex-1 cursor-pointer flex-col items-center gap-0.5 py-1.5 text-[11px] text-muted-foreground"
-              aria-label="更多"
-            >
-              <Ellipsis className="size-4" />
-              更多
-            </button>
+            <span data-moremenu className="flex flex-1">
+              <button
+                onClick={() => setMoreOpen(!moreOpen)}
+                className="flex w-full cursor-pointer flex-col items-center gap-0.5 py-1.5 text-[11px] text-muted-foreground"
+                aria-label="更多"
+                aria-expanded={moreOpen}
+                aria-haspopup="menu"
+              >
+                <Ellipsis className="size-4" />
+                更多
+              </button>
+            </span>
           </nav>
           {moreOpen && (
-            <div className="fixed bottom-14 right-3 z-40 w-32 rounded-xl border border-border bg-popover py-1 shadow-xl sm:hidden">
+            <div data-moremenu role="menu"
+                 className="fixed bottom-14 right-3 z-40 w-44 rounded-xl border border-border bg-popover py-1 shadow-xl sm:hidden">
               {MORE.map((l) => (
                 <NavLink
                   key={l.to}
                   to={l.to}
+                  role="menuitem"
                   onClick={() => setMoreOpen(false)}
                   className={({ isActive }) =>
                     `flex items-center gap-2 px-4 py-2.5 text-sm transition-colors ${
@@ -241,9 +324,13 @@ export default function App() {
                   {l.label}
                 </NavLink>
               ))}
+              <div className="my-1 border-t border-border" />
+              <KeyButton variant="row" />
+              <BellButton variant="row" />
             </div>
           )}
           {helpOpen && <GlossaryDialog onClose={() => setHelpOpen(false)} />}
+          {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
         </div>
       </HashRouter>
       </AccountProvider>

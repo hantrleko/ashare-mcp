@@ -34,6 +34,7 @@ export function useEventWatcher() {
       if (firstRun) return; // seed cursor only — old events never notify
       const inDesktop = typeof window !== "undefined" &&
         Boolean((window as unknown as { pywebview?: unknown }).pywebview);
+      if (r.data.length) window.dispatchEvent(new Event("ashare:trades"));
       for (const e of r.data) {
         const text = toastText(e);
         toast(e.kind === "trigger_filled" ? "ok" : "err", text);
@@ -53,7 +54,14 @@ export function useEventWatcher() {
       }
     };
     tick();
-    const id = setInterval(tick, POLL_MS);
-    return () => { stopped = true; clearInterval(id); };
+    const id = setInterval(() => {
+      if (!document.hidden) tick();
+    }, POLL_MS);
+    const onVis = () => { if (!document.hidden) tick(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stopped = true; clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [toast]);
 }

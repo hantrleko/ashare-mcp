@@ -1,5 +1,7 @@
 /** Typed API client for the ashare-mcp web backend. */
 
+let offlineReported = false;
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, detail: string) {
@@ -28,7 +30,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     r = await fetch(`/api${path}`, { ...init, headers });
   } catch {
+    // one global offline notice instead of a toast per failed poll
+    if (!navigator.onLine || !offlineReported) {
+      offlineReported = true;
+      window.dispatchEvent(new CustomEvent("ashare:offline", { detail: true }));
+    }
     throw new ApiError(0, "网络错误：无法连接后端 (ashare_mcp.web 未启动?)");
+  }
+  if (offlineReported) {
+    offlineReported = false;
+    window.dispatchEvent(new CustomEvent("ashare:offline", { detail: false }));
   }
   if (!r.ok) {
     let detail = `${r.status} ${r.statusText}`;
@@ -36,7 +47,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
       const j = await r.json();
       if (j?.detail) detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
     } catch { /* keep status text */ }
-    if (r.status === 401) detail = `未授权 — 请在右上角 🔑 填入有效的 API Key（${detail}）`;
+    if (r.status === 401) detail = `未授权 — 请填入有效的 API Key（桌面端在顶栏钥匙按钮，手机端在底部「更多」菜单）（${detail}）`;
     else if (r.status === 403) detail = `无权操作 — ${detail}`;
     else if (r.status === 429) {
       const wait = r.headers.get("Retry-After");
@@ -311,6 +322,9 @@ export const api = {
   indices: () => req<Resp<Quote[]>>("/indices"),
   intraday: (sym: string) =>
     req<Resp<IntradayData>>(`/intraday/${enc(sym)}`),
+  intradayBatch: (syms: string[]) =>
+    req<{ data: Record<string, IntradayData | null> }>(
+      `/intraday?symbols=${syms.join(",")}`),
   overview: () => req<Resp<OverviewData>>("/overview"),
   limitPool: (pool: string, date: string) =>
     req<Resp<Record<string, unknown>[]>>(`/limit-pool?pool=${pool}&date=${date}`),

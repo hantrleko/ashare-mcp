@@ -4,8 +4,8 @@ export const UP = "#ef5350";
 export const DOWN = "#26a69a";
 
 export function pctClass(v: number | null | undefined): string {
-  if (v == null || Number.isNaN(v)) return "text-slate-400";
-  return v > 0 ? "text-up" : v < 0 ? "text-down" : "text-slate-300";
+  if (v == null || Number.isNaN(v)) return "text-muted-foreground";
+  return v > 0 ? "text-up" : v < 0 ? "text-down" : "text-foreground";
 }
 
 export function pctColor(v: number | null | undefined): string {
@@ -16,7 +16,7 @@ export function pctColor(v: number | null | undefined): string {
 /** Tailwind class for a signed value — zero stays neutral. */
 export function signedClass(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return "";
-  return v > 0 ? "text-up" : v < 0 ? "text-down" : "text-slate-400";
+  return v > 0 ? "text-up" : v < 0 ? "text-down" : "text-muted-foreground";
 }
 
 export function fmtPct(v: number | null | undefined, digits = 2): string {
@@ -43,7 +43,7 @@ export function fmtDD(v: number | null | undefined, digits = 2): string {
   return `${v.toFixed(digits)}%`;
 }
 export function ddClass(v: number | null | undefined): string {
-  return v != null && v < 0 ? "text-down" : "text-slate-300";
+  return v != null && v < 0 ? "text-down" : "text-foreground";
 }
 
 export function fmtSigned(v: number | null | undefined, digits = 0): string {
@@ -64,4 +64,28 @@ export function fmtAmount(v: number | null | undefined): string {
 export function todayYmd(): string {
   const d = new Date();
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** Local (user-timezone) calendar date as YYYY-MM-DD — NOT toISOString(),
+ *  which is UTC and wrong before 08:00 in China. */
+export function isoDate(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export function todayIso(): string {
+  return isoDate(new Date());
+}
+
+/** Local calendar date N days ago as YYYY-MM-DD. */
+export function daysAgoIso(days: number): string {
+  return isoDate(new Date(Date.now() - days * 86400_000));
+}
+
+/** Same but compact YYYYMMDD, for backend start/end params. */
+export function daysAgoYmd(days: number): string {
+  return daysAgoIso(days).replace(/-/g, "");
 }

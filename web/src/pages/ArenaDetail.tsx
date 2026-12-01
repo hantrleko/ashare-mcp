@@ -82,7 +82,7 @@ export default function ArenaAgent() {
         </span>
       </div>
       {d.kind === "house" && HOUSE_DESC[d.id] && (
-        <p className="text-xs text-slate-500">策略：{HOUSE_DESC[d.id]}</p>
+        <p className="text-xs text-muted-foreground">策略：{HOUSE_DESC[d.id]}</p>
       )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -203,7 +203,7 @@ export default function ArenaAgent() {
             {d.trades.map((t, i) => (
               <li key={t.id ?? i} className="border-b border-line/40 pb-3 last:border-0">
                 <div className="flex flex-wrap items-baseline gap-2 text-sm">
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-muted-foreground">
                     {(t.time ?? "").slice(0, 16).replace("T", " ")}
                   </span>
                   <span className={t.side === "buy" ? "text-up" : "text-down"}>
@@ -211,9 +211,9 @@ export default function ArenaAgent() {
                   </span>
                   <span className="font-medium">
                     {t.name || t.symbol}
-                    <span className="num ml-1 text-xs text-slate-500">{t.symbol}</span>
+                    <span className="num ml-1 text-xs text-muted-foreground">{t.symbol}</span>
                   </span>
-                  <span className="num text-xs text-slate-400">
+                  <span className="num text-xs text-muted-foreground">
                     {fmtNum(t.shares)}股 @ {t.price?.toFixed(2)}
                     {t.realized_pnl != null && (
                       <span className={`ml-2 ${signedClass(t.realized_pnl)}`}>
@@ -222,7 +222,7 @@ export default function ArenaAgent() {
                     )}
                   </span>
                 </div>
-                <blockquote className="mt-1 border-l-2 border-line pl-3 text-xs text-slate-400">
+                <blockquote className="mt-1 border-l-2 border-line pl-3 text-xs text-muted-foreground">
                   {t.reason?.trim() ? fmtReason(t.reason) : "未填写理由"}
                 </blockquote>
               </li>
@@ -231,7 +231,7 @@ export default function ArenaAgent() {
         )}
       </Card>
 
-      <p className="text-center text-xs text-slate-600">
+      <p className="text-center text-xs text-muted-foreground">
         模拟交易竞技场，仅供研究，不构成投资建议
       </p>
     </div>

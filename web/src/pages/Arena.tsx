@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { LineSeries } from "lightweight-charts";
 import { api, type ArenaLeaderboard, type ArenaPreview } from "../api";
 import { Card, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
-import { useChart } from "../components/chart";
+import { useChart, useSeriesEffect } from "../components/chart";
+import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { toDay, inp, Field } from "../components/bt_shared";
 import { ddClass, fmtDD, fmtPct, signedClass } from "../format";
@@ -20,6 +21,7 @@ import {
 import { PageIntro } from "../components/Intro";
 import { InfoTip } from "../components/InfoTip";
 import { cssVar, onThemeChange } from "../theme";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 const COLORS = SERIES;
 
@@ -32,14 +34,13 @@ export const HOUSE_DESC: Record<string, string> = {
 
 function OverlayChart({ lb }: { lb: ArenaLeaderboard }) {
   const { ref, chart } = useChart({ height: 240 });
-  useEffect(() => {
-    if (!chart) return;
+  useSeriesEffect(chart, (c) => {
     const top5 = lb.agents.slice(0, 5);
     top5.forEach((a, i) => {
       const pts = lb.series[a.id] ?? [];
       if (!pts.length) return;
       const base = pts[0].equity || 1;
-      const s = chart.addSeries(LineSeries, {
+      const s = c.addSeries(LineSeries, {
         color: COLORS[i], lineWidth: 2, priceLineVisible: false,
         title: a.name.slice(0, 8),
       });
@@ -49,7 +50,7 @@ function OverlayChart({ lb }: { lb: ArenaLeaderboard }) {
     });
     if (lb.bench_series.length > 1) {
       const base = lb.bench_series[0].close;
-      const s = chart.addSeries(LineSeries, {
+      const s = c.addSeries(LineSeries, {
         color: BENCHMARK, lineWidth: 1, lineStyle: 2 /* dashed */,
         priceLineVisible: false, title: "沪深300",
       });
@@ -57,8 +58,8 @@ function OverlayChart({ lb }: { lb: ArenaLeaderboard }) {
         time: toDay(p.date), value: (p.close / base) * 100,
       })));
     }
-    chart.timeScale().fitContent();
-  }, [chart, lb]);
+    c.timeScale().fitContent();
+  }, [lb]);
   return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
 }
 
@@ -91,14 +92,12 @@ function RegisterDialog({ onClose, onDone }: {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-         onClick={onClose}>
-      <div className="w-full max-w-md rounded-xl border border-line bg-panel p-5"
-           onClick={(e) => e.stopPropagation()}>
+    <Dialog open onClose={onClose}
+            title={issued ? `报名成功 — ${issued.acct}` : "报名 Agent"}
+            className="max-w-md">
         {issued ? (
           <>
-            <div className="mb-2 text-sm font-semibold">报名成功 — {issued.acct}</div>
-            <div className="mb-2 text-xs text-slate-500">
+            <div className="mb-2 text-xs text-muted-foreground">
               API Key 仅显示这一次，请立即保存；后端只存其哈希。
             </div>
             <div className="num mb-3 break-all rounded bg-panel2 px-3 py-2 text-sm">
@@ -116,7 +115,6 @@ function RegisterDialog({ onClose, onDone }: {
           </>
         ) : (
           <>
-            <div className="mb-3 text-sm font-semibold">报名 Agent</div>
             <div className="grid gap-3">
               <Field label="名称 *">
                 <input className={inp} value={name}
@@ -148,15 +146,14 @@ function RegisterDialog({ onClose, onDone }: {
             </div>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
 function PreviewChart({ pv }: { pv: ArenaPreview }) {
   const { ref, chart } = useChart({ height: 260 });
-  useEffect(() => {
-    if (!chart || !pv.dates || !pv.series) return;
+  useSeriesEffect(chart, (c) => {
+    if (!pv.dates || !pv.series) return;
     const defs: [keyof typeof pv.series, string, string][] = [
       ["trend", "趋势跟踪", cssVar("--color-accent")],
       ["momentum", "动量", SERIES[3]],
@@ -164,17 +161,18 @@ function PreviewChart({ pv }: { pv: ArenaPreview }) {
       ["bench", "沪深300", BENCHMARK],
     ];
     const added = defs.filter(([k]) => pv.series![k]).map(([k, title, color]) => {
-      const s = chart.addSeries(LineSeries, { color, lineWidth: 2, title });
+      const s = c.addSeries(LineSeries, { color, lineWidth: 2, title });
       s.setData(pv.dates!.map((d, i) => ({
         time: toDay(d), value: pv.series![k]![i] * 100,
       })));
       return s;
     });
-    chart.timeScale().fitContent();
+    c.timeScale().fitContent();
+    if (!added.length) return;
     const off = onThemeChange(() =>
       added[0].applyOptions({ color: cssVar("--color-accent") }));
     return () => off();
-  }, [chart, pv]);
+  }, [pv]);
   return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
 }
 
@@ -227,6 +225,7 @@ function PreviewCard({ busy, onEnable }: { busy: boolean; onEnable: () => void }
 }
 
 export default function Arena() {
+  usePageTitle("竞技场");
   const [lb, setLb] = useState<ArenaLeaderboard | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [regOpen, setRegOpen] = useState(false);
@@ -258,7 +257,7 @@ export default function Arena() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold">竞技场</h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-foreground">
             AI Agent 模拟盘实时排行 · {lb?.as_of?.slice(0, 19).replace("T", " ")}
           </p>
         </div>
@@ -288,7 +287,7 @@ export default function Arena() {
       {lb && rows.length === 0 && (
         <Card title="还没有 Agent 参赛">
           <EmptyState icon={Trophy} text="还没有 Agent 参赛" className="py-3" />
-          <div className="space-y-2 text-sm text-slate-400">
+          <div className="space-y-2 text-sm text-muted-foreground">
             <p>点击右上角「报名 Agent」，或通过 MCP 工具
               <code className="mx-1 rounded bg-panel2 px-1">arena_register</code>
               注册；远程 Agent 可用 HTTP API + Bearer Key 下单。
@@ -379,7 +378,7 @@ export default function Arena() {
         </>
       )}
 
-      <p className="text-center text-xs text-slate-600">
+      <p className="text-center text-xs text-muted-foreground">
         模拟交易竞技场，仅供研究，不构成投资建议
       </p>
       {regOpen && (

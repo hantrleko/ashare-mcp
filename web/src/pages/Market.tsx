@@ -10,6 +10,7 @@ import { PageIntro } from "../components/Intro";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 const POOLS: [string, string][] = [
   ["zt", "涨停"], ["dt", "跌停"], ["zb", "炸板"], ["strong", "强势股"],
@@ -20,6 +21,7 @@ const KINDS: [string, string][] = [
 ];
 
 export default function Market() {
+  usePageTitle("市场");
   return (
     <div className="space-y-5">
       <PageIntro page="market" />
@@ -37,11 +39,11 @@ const RE_PRICE = /(最新价|现价|价格|价|均价|封单|开盘|最高|最�
 const RE_TIME6 = /时间$/;
 
 function fmtCell(c: string, v: unknown): { text: string; cls: string; code?: string } {
-  if (v == null || v === "") return { text: "—", cls: "text-slate-500" };
+  if (v == null || v === "") return { text: "—", cls: "text-muted-foreground" };
   const s = String(v);
   if (RE_CODE.test(c)) {
     const m = s.replace(/\D/g, "").slice(-6);
-    return { text: s, cls: "text-slate-300", code: m || undefined };
+    return { text: s, cls: "text-foreground", code: m || undefined };
   }
   const num = typeof v === "number" ? v : (s !== "" && !isNaN(Number(s)) ? Number(s) : null);
   if (num != null && RE_PCT.test(c))
@@ -117,7 +119,7 @@ function LimitPoolCard() {
   return (
     <Card
       title="涨跌停池"
-      extra={<span className="text-xs text-slate-500">该接口只覆盖近30个交易日</span>}
+      extra={<span className="text-xs text-muted-foreground">该接口只覆盖近30个交易日</span>}
     >
       <div className="mb-3 flex flex-wrap items-end gap-2 text-sm">
         <Seg options={POOLS} value={pool} onChange={setPool} />
@@ -129,7 +131,7 @@ function LimitPoolCard() {
         <>
           <ErrorBanner error={err} onRetry={load} />
           {rows && <GenericTable rows={rows} />}
-          {rows && <p className="mt-2 text-xs text-slate-500">{rows.length} 条 · 数据源 {src}</p>}
+          {rows && <p className="mt-2 text-xs text-muted-foreground">{rows.length} 条 · 数据源 {src}</p>}
         </>
       )}
     </Card>
@@ -156,7 +158,7 @@ function EarningsCard() {
   };
 
   return (
-    <Card title="业绩日历" extra={<span className="text-xs text-slate-500">按报告期查全市场披露，首次爬取30–60秒</span>}>
+    <Card title="业绩日历" extra={<span className="text-xs text-muted-foreground">按报告期查全市场披露，首次爬取30–60秒</span>}>
       <div className="mb-3 flex flex-wrap items-end gap-2 text-sm">
         <Input value={rpt} onChange={(e) => setRpt(e.target.value)} placeholder="报告期 YYYYMMDD"
           className="num w-40" />
@@ -164,13 +166,13 @@ function EarningsCard() {
           {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </Select>
         <Button onClick={load} disabled={busy}>加载</Button>
-        {busy && <span className="text-xs text-slate-500">首次加载较慢，请稍候…</span>}
+        {busy && <span className="text-xs text-muted-foreground">首次加载较慢，请稍候…</span>}
       </div>
       {busy ? <Skeleton rows={8} /> : (
         <>
           <ErrorBanner error={err} onRetry={load} />
           {rows && <GenericTable rows={rows} />}
-          {rows && <p className="mt-2 text-xs text-slate-500">{rows.length} 条 · 数据源 {src}</p>}
+          {rows && <p className="mt-2 text-xs text-muted-foreground">{rows.length} 条 · 数据源 {src}</p>}
         </>
       )}
     </Card>
@@ -205,7 +207,7 @@ function AnnouncementsCard() {
   }, [rows, filter]);
 
   return (
-    <Card title="当日公告" extra={<span className="text-xs text-slate-500">全市场公告列表</span>}>
+    <Card title="当日公告" extra={<span className="text-xs text-muted-foreground">全市场公告列表</span>}>
       <div className="mb-3 flex flex-wrap items-end gap-2 text-sm">
         <Input value={date} onChange={(e) => setDate(e.target.value)} placeholder={`日期 留空=今天 ${todayYmd()}`}
           className="num w-56" />
@@ -219,7 +221,7 @@ function AnnouncementsCard() {
         <>
           <ErrorBanner error={err} onRetry={load} />
           {filtered && <GenericTable rows={filtered} />}
-          {filtered && <p className="mt-2 text-xs text-slate-500">{filtered.length} 条 · 数据源 {src}</p>}
+          {filtered && <p className="mt-2 text-xs text-muted-foreground">{filtered.length} 条 · 数据源 {src}</p>}
         </>
       )}
     </Card>

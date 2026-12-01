@@ -10,13 +10,15 @@ export function Seg({ options, value, onChange, className, btnClassName }: {
   btnClassName?: string;
 }) {
   return (
-    <div className={cn(
+    <div role="radiogroup" className={cn(
       "inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5",
       className,
     )}>
       {options.map(([v, l]) => (
         <button
           key={v}
+          role="radio"
+          aria-checked={v === value}
           onClick={() => onChange(v)}
           className={cn(
             "cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition-colors duration-150",

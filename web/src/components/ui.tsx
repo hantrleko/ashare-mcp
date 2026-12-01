@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Inbox, type LucideIcon } from "lucide-react";
 import { pctClass, fmtPct, fmtPrice } from "../format";
 
 export function Spinner({ label = "加载中…" }: { label?: string }) {
   return (
-    <div className="flex items-center gap-2 py-8 justify-center text-slate-400 text-sm">
-      <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-500 border-t-transparent" />
+    <div className="flex items-center gap-2 py-8 justify-center text-muted-foreground text-sm">
+      <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
       {label}
     </div>
   );
@@ -22,16 +22,30 @@ export function Skeleton({ rows = 4 }: { rows?: number }) {
 }
 
 export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
   if (!error) return null;
   const msg = error instanceof Error ? error.message : String(error);
+  const long = msg.length > 120;
   return (
-    <div className="flex items-center justify-between gap-3 rounded border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-      <span className="truncate">数据获取失败：{msg}</span>
-      {onRetry && (
-        <button onClick={onRetry} className="shrink-0 rounded border border-red-800 px-2 py-0.5 text-xs hover:bg-red-900/40">
-          重试
-        </button>
-      )}
+    <div role="alert"
+         className="flex items-start justify-between gap-3 rounded border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+      <span className={`min-w-0 break-all ${expanded ? "whitespace-pre-wrap" : "line-clamp-2"}`}>
+        数据获取失败：{msg}
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        {long && (
+          <button type="button" onClick={() => setExpanded(!expanded)}
+                  className="rounded border border-danger-line px-2 py-0.5 text-xs hover:bg-danger-soft">
+            {expanded ? "收起" : "详情"}
+          </button>
+        )}
+        {onRetry && (
+          <button type="button" onClick={onRetry}
+                  className="rounded border border-danger-line px-2 py-0.5 text-xs hover:bg-danger-soft">
+            重试
+          </button>
+        )}
+      </span>
     </div>
   );
 }

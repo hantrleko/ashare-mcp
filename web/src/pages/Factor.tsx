@@ -7,9 +7,10 @@ import {
   type FactorResult, type HistoryStatus,
 } from "../api";
 import { Card, EmptyState, ErrorBanner, Spinner } from "../components/ui";
-import { useChart } from "../components/chart";
+import { useChart, useSeriesEffect } from "../components/chart";
+import { useApi } from "../hooks/useApi";
 import { Field, M, inp, toDay } from "../components/bt_shared";
-import { DOWN, UP, fmtPct, signedClass } from "../format";
+import { DOWN, UP, fmtPct, signedClass, isoDate, todayIso } from "../format";
 import { Database, FlaskConical, Minus, Plus } from "lucide-react";
 import { cssVar } from "../theme";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { PageIntro } from "../components/Intro";
 import { InfoTip } from "../components/InfoTip";
 import { PrewarmLine } from "./Home";
 import { FACTOR_TIPS } from "../lib/glossary";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 /** Ordered quantile scale — Q1..Qq colours plus an accent slot for the
  *  old purple series (now read from the theme). */
@@ -27,24 +29,25 @@ const PALETTE = ["#8b93a7", "#5b8def", "__accent__", "#c084fc", "#f472b6",
 function defStart(): string {
   const d = new Date();
   d.setFullYear(d.getFullYear() - 3);
-  return d.toISOString().slice(0, 10);
+  return isoDate(d);
 }
 
 export default function Factor() {
-  const [sp] = useSearchParams();
+  usePageTitle("因子研究");
+  const [sp, setSp] = useSearchParams();
   const initCodes = (sp.get("codes") || "").split(",").filter(Boolean);
   const [factors, setFactors] = useState<FactorInfo[]>([]);
   const [mode, setMode] = useState<"single" | "composite">("single");
-  const [factor, setFactor] = useState("mom_20");
+  const [factor, setFactor] = useState(sp.get("factor") || "mom_20");
   const [comp, setComp] = useState<{ factor: string; sign: number }[]>([]);
   const [universe, setUniverse] = useState(
-    initCodes.length >= 20 ? "custom" : "top_cap");
-  const [size, setSize] = useState(100);
+    sp.get("pool") || (initCodes.length >= 20 ? "custom" : "top_cap"));
+  const [size, setSize] = useState(Number(sp.get("n")) || 100);
   const [symbols, setSymbols] = useState(initCodes.join(","));
-  const [start, setStart] = useState(defStart());
-  const [end, setEnd] = useState(new Date().toISOString().slice(0, 10));
-  const [freq, setFreq] = useState("M");
-  const [q, setQ] = useState(5);
+  const [start, setStart] = useState(sp.get("start") || defStart());
+  const [end, setEnd] = useState(sp.get("end") || todayIso());
+  const [freq, setFreq] = useState(sp.get("freq") || "M");
+  const [q, setQ] = useState(Number(sp.get("q")) || 5);
   const [impact, setImpact] = useState(0);
   const [hist, setHist] = useState<HistoryStatus | null>(null);
   const [job, setJob] = useState<FactorJobState | null>(null);
@@ -53,7 +56,21 @@ export default function Factor() {
 
   useEffect(() => {
     api.factorList().then((r) => setFactors(r.data)).catch(setErr);
+    // resume the last job when returning to the page — results survive
+    // navigation even though the local state was unmounted
+    try {
+      const last = sessionStorage.getItem("ashare.factorjob");
+      if (last) {
+        api.factorJob(last).then((j) => {
+          if (j.state !== "failed") {
+            setJob(j);
+            if (j.state === "queued" || j.state === "running") poll(last);
+          }
+        }).catch(() => {});
+      }
+    } catch { /* private mode */ }
     return () => { if (timer.current) window.clearTimeout(timer.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const symList = symbols.split(/[,\s]+/).filter(Boolean);
@@ -84,7 +101,14 @@ export default function Factor() {
 
   const submit = () => {
     setErr(null); setJob(null);
+    // mirror the run into the URL — the page becomes shareable/bookmarkable
+    const params: Record<string, string> = {
+      factor, pool: universe, n: String(size), start, end, freq, q: String(q),
+    };
+    if (symbols.trim()) params.codes = symbols.trim();
+    setSp(params, { replace: true });
     api.factorSubmit(body).then((r) => {
+      try { sessionStorage.setItem("ashare.factorjob", r.job_id); } catch { /* */ }
       setJob({ job_id: r.job_id, state: "queued",
                progress: { loaded: 0, total: 0, stage: "queued" },
                error: null, result: null });
@@ -103,7 +127,7 @@ export default function Factor() {
       <PrewarmLine />
       <HistoryCard onStatus={setHist} />
       <Card title="因子检验" extra={
-        <span className="text-xs text-slate-500">截面 IC · 分位组合 · 多空</span>}>
+        <span className="text-xs text-muted-foreground">截面 IC · 分位组合 · 多空</span>}>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="模式">
             <select className={inp} value={mode}
@@ -144,7 +168,7 @@ export default function Factor() {
                   {comp.map((c, i) => (
                     <button key={i}
                       onClick={() => setComp(comp.filter((_, j) => j !== i))}
-                      className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-slate-300"
+                      className="rounded bg-panel2 px-1.5 py-0.5 text-xs text-foreground"
                       title="点击移除">
                       {c.sign > 0 ? "+" : "−"}
                       {factors.find((f) => f.id === c.factor)?.name ?? c.factor}
@@ -155,7 +179,7 @@ export default function Factor() {
             </div>
           )}
           {mode === "single" && (
-            <div className="col-span-2 self-end pb-1 text-xs text-slate-500">
+            <div className="col-span-2 self-end pb-1 text-xs text-muted-foreground">
               {factors.find((f) => f.id === factor)?.desc}
               {" "}<InfoTip term={factor} label={factors.find((f) => f.id === factor)?.name} text={FACTOR_TIPS[factor]} />
             </div>
@@ -214,13 +238,13 @@ export default function Factor() {
             onClick={() => {
               setMode("single"); setFactor("mom_20"); setUniverse("top_cap");
               setSize(100); setStart("2022-01-01");
-              setEnd(new Date().toISOString().slice(0, 10));
+              setEnd(todayIso());
               setErr(null); setJob(null);
               api.factorSubmit({
                 factor: "mom_20", composite: null,
                 universe: "top_cap", universe_size: 100, symbols: null,
                 start_date: "2022-01-01",
-                end_date: new Date().toISOString().slice(0, 10),
+                end_date: todayIso(),
                 freq, quantiles: q,
               }).then((r) => {
                 setJob({ job_id: r.job_id, state: "queued",
@@ -233,7 +257,7 @@ export default function Factor() {
           </Button>
           {running && (
             <div className="flex-1">
-              <div className="mb-1 flex justify-between text-xs text-slate-500">
+              <div className="mb-1 flex justify-between text-xs text-muted-foreground">
                 <span>{job!.progress.stage === "kline"
                   ? `加载K线 ${job!.progress.loaded}/${job!.progress.total}`
                   : { queued: "排队中", universe: "构建股票池",
@@ -250,12 +274,12 @@ export default function Factor() {
           )}
         </div>
         {usesHist && !pitReady && (
-          <div className="mt-2 text-xs text-amber-500">
+          <div className="mt-2 text-xs text-warning">
             估值类因子需要历史库，且只支持“市值前 N（≤300）· 月度调仓”。
           </div>
         )}
         {job?.state === "failed" && (
-          <div className="mt-3 rounded border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
+          <div className="mt-3 rounded border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">
             {job.error}
           </div>
         )}
@@ -299,7 +323,7 @@ function Results({ res }: { res: FactorResult }) {
           v={res.top_turnover == null ? "—"
           : `${(res.top_turnover * 100).toFixed(1)}%`} />
       </div>
-      <div className="mt-2 text-xs text-slate-500">
+      <div className="mt-2 text-xs text-muted-foreground">
         股票池 {res.universe.count} 只
         {res.universe.dropped.length > 0 &&
           `（剔除 ${res.universe.dropped.length} 只不足${130}根K线：${res.universe.dropped.join(" ")}）`}
@@ -334,7 +358,7 @@ function Results({ res }: { res: FactorResult }) {
         </Card>
       </div>
       <Card>
-        <div className="rounded border border-yellow-800/60 bg-yellow-950/30 px-3 py-2 text-xs leading-6 text-yellow-200/90">
+        <div className="rounded border border-warning-line bg-warning-soft px-3 py-2 text-xs leading-6 text-warning">
           {res.notes.map((n, i) => <div key={i}>· {n}</div>)}
         </div>
         <Button variant="outline" size="sm" onClick={() => exportIcCsv(res)}
@@ -376,16 +400,11 @@ const PHASES: Record<string, string> = {
 
 /** BaoStock 历史库：状态、启动/停止回填。 */
 function HistoryCard({ onStatus }: { onStatus: (s: HistoryStatus) => void }) {
-  const [st, setSt] = useState<HistoryStatus | null>(null);
   const [err, setErr] = useState<unknown>(null);
-  const load = () => api.historyStatus().then((s) => { setSt(s); onStatus(s); })
-    .catch(setErr);
-  useEffect(() => {
-    load();
-    const id = window.setInterval(load, 15000);
-    return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const { data: st, reload } = useApi("history-status",
+    () => api.historyStatus(), { interval: 15_000, marketAware: false });
+  useEffect(() => { if (st) onStatus(st); }, [st, onStatus]);
+  const load = reload;
   if (!st) return null;
   const j = st.job;
   const running = j.state === "running";
@@ -415,7 +434,7 @@ function HistoryCard({ onStatus }: { onStatus: (s: HistoryStatus) => void }) {
         </div>
       )}
       {j.state === "error" && j.error && (
-        <div className="mt-2 text-xs text-red-400">上次同步失败：{j.error}</div>
+        <div className="mt-2 text-xs text-danger">上次同步失败：{j.error}</div>
       )}
       {!st.built && !running && (
         <p className="mt-2 text-xs text-muted-foreground">
@@ -444,37 +463,36 @@ const fmtNum4 = (v: number | null | undefined) =>
 
 function RankICChart({ res }: { res: FactorResult }) {
   const { ref, chart } = useChart({ height: 260 });
-  useEffect(() => {
-    if (!chart) return;
-    const hist = chart.addSeries(HistogramSeries, { title: "RankIC" });
+  useSeriesEffect(chart, (c) => {
+    const hist = c.addSeries(HistogramSeries, { title: "RankIC" });
     hist.setData(res.ic_series.map((r) => ({
       time: toDay(r.date),
       value: r.rank_ic == null ? 0 : r.rank_ic,
       color: (r.rank_ic ?? 0) >= 0 ? UP : DOWN,
     })));
     let cum = 0;
-    const line = chart.addSeries(LineSeries, {
+    const line = c.addSeries(LineSeries, {
       color: "#facc15", lineWidth: 2, title: "累计",
       priceScaleId: "left",
     });
-    chart.priceScale("left").applyOptions({ visible: true });
+    c.priceScale("left").applyOptions({ visible: true });
     line.setData(res.ic_series.map((r) => ({
       time: toDay(r.date),
       value: (cum += r.rank_ic ?? 0),
     })));
-    chart.timeScale().fitContent();
-  }, [chart, res]);
+    c.timeScale().fitContent();
+  }, [res]);
   return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
 }
 
 function NavChart({ res }: { res: FactorResult }) {
   const { ref, chart } = useChart({ height: 300 });
-  useEffect(() => {
-    if (!chart) return;
+  useSeriesEffect(chart, (c) => {
     Object.entries(res.quantile_nav).forEach(([k, pts], i) => {
       const isLS = k === "LS";
-      const s = chart.addSeries(LineSeries, {
-        color: isLS ? "#f8fafc" : PALETTE[i % PALETTE.length] === "__accent__"
+      // LS in foreground colour so it stays visible in both themes
+      const s = c.addSeries(LineSeries, {
+        color: isLS ? cssVar("--color-foreground") : PALETTE[i % PALETTE.length] === "__accent__"
           ? cssVar("--color-accent") : PALETTE[i % PALETTE.length],
         lineWidth: isLS ? 2 : 1,
         lineStyle: isLS ? 2 : 0,
@@ -482,8 +500,8 @@ function NavChart({ res }: { res: FactorResult }) {
       });
       s.setData(pts.map((p) => ({ time: toDay(p.date), value: p.nav })));
     });
-    chart.timeScale().fitContent();
-  }, [chart, res]);
+    c.timeScale().fitContent();
+  }, [res]);
   return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
 }
 
@@ -494,7 +512,7 @@ function BarChart({ data, suffix = "%" }:
     <div className="space-y-1.5 py-1">
       {data.map((d) => (
         <div key={d.label} className="flex items-center gap-2 text-xs">
-          <span className="w-16 shrink-0 text-right text-slate-400">
+          <span className="w-16 shrink-0 text-right text-muted-foreground">
             {d.label}</span>
           <div className="relative h-4 flex-1 rounded bg-panel2">
             <div className="absolute top-0 h-full rounded"

@@ -1,5 +1,5 @@
 /** 参数扫描 tab — IS/OOS grid search. */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type ScanMetrics, type ScanResult } from "../api";
 import { Card, ErrorBanner } from "../components/ui";
 import { SearchBox } from "../components/SearchBox";
@@ -36,6 +36,8 @@ export default function BtScan() {
   const [split, setSplit] = useState(70);
   const [metric, setMetric] = useState("sharpe");
   const [res, setRes] = useState<ScanResult | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [sortKey, setSortKey] = useState("is");
@@ -59,17 +61,18 @@ export default function BtScan() {
   const run = async () => {
     setBusy(true); setErr(null); setRes(null);
     try {
-      setRes(await api.backtestScan({
+      const scan = await api.backtestScan({
         symbol, strategy, grid, start, end, split: split / 100,
         metric, capital: 1_000_000, slippage_bps: 0, min_trade_value: 5000,
-      }));
-    } catch (e) { setErr(e); }
-    finally { setBusy(false); }
+      });
+      if (aliveRef.current) setRes(scan);
+    } catch (e) { if (aliveRef.current) setErr(e); }
+    finally { if (aliveRef.current) setBusy(false); }
   };
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         在样本内（前{split}%）优化指标，再检验样本外表现 · 参数组合 ≤ 100 · buy_hold 不可扫描
       </p>
       <Card title="扫描参数">
@@ -108,7 +111,7 @@ export default function BtScan() {
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {SCAN_PARAMS[strategy].map(([k, label]) => (
             <div key={k} className="flex items-center gap-2">
-              <span className="w-20 shrink-0 text-xs text-slate-500">{label}</span>
+              <span className="w-20 shrink-0 text-xs text-muted-foreground">{label}</span>
               {(["lo", "hi", "st"] as const).map((f, j) => (
                 <input key={f} value={ranges[k]?.[f] ?? ""} placeholder={["起", "止", "步长"][j]}
                   onChange={(e) => setRanges((r) => ({
@@ -124,7 +127,7 @@ export default function BtScan() {
             className="px-6">
             {busy ? "扫描中…" : "运行扫描"}
           </Button>
-          <span className={`text-xs ${combos > 100 ? "text-down" : "text-slate-500"}`}>
+          <span className={`text-xs ${combos > 100 ? "text-down" : "text-muted-foreground"}`}>
             {combos} 组参数{combos > 100 && "（超过 100 上限，请缩小范围）"}
           </span>
         </div>
@@ -160,7 +163,7 @@ function ScanOut({ res, metric, sortKey, setSortKey }: {
           <span className="num text-lg font-medium text-accent">
             {Object.entries(res.best_is.params).map(([k, v]) => `${k}=${v}`).join("  ")}
           </span>
-          <span className="ml-3 text-slate-400">
+          <span className="ml-3 text-muted-foreground">
             样本外{METRICS.find(([k]) => k === metric)?.[1]}{" "}
             <b className={signedClass(res.best_is.oos[metric as keyof ScanMetrics])}>
               {fmtM(metric as keyof ScanMetrics,
@@ -170,7 +173,7 @@ function ScanOut({ res, metric, sortKey, setSortKey }: {
             {res.skipped.length > 0 && ` · 跳过 ${res.skipped.length} 组无效组合`}
           </span>
         </div>
-        <p className="mt-1 text-xs text-slate-500">{res.split_date} 前为样本内</p>
+        <p className="mt-1 text-xs text-muted-foreground">{res.split_date} 前为样本内</p>
       </Card>
 
       {res.axes && res.axes.names.length === 2 && (
@@ -234,7 +237,7 @@ function ScanOut({ res, metric, sortKey, setSortKey }: {
           </Table>
         </div>
       </Card>
-      <p className="text-xs text-slate-500">{res.notes.join(" · ")}</p>
+      <p className="text-xs text-muted-foreground">{res.notes.join(" · ")}</p>
     </>
   );
 }
@@ -261,7 +264,7 @@ function Heatmap({ res, sec, metric, bestKey }: {
     <div className="overflow-x-auto">
       <table className="text-center text-xs">
         <thead>
-          <tr className="text-slate-500">
+          <tr className="text-muted-foreground">
             <th className="px-1 py-0.5 font-normal">{yName}\{xName}</th>
             {xs.map((x) => <th key={x} className="num px-1 py-0.5 font-normal">{x}</th>)}
           </tr>
@@ -269,7 +272,7 @@ function Heatmap({ res, sec, metric, bestKey }: {
         <tbody>
           {[...ys].reverse().map((y) => (
             <tr key={y}>
-              <td className="num px-1 py-0.5 text-slate-400">{y}</td>
+              <td className="num px-1 py-0.5 text-muted-foreground">{y}</td>
               {xs.map((x) => {
                 const params: Record<string, number> = { [xName]: x, [yName]: y };
                 const v = cell.get(`${y}|${x}`);

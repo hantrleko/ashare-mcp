@@ -391,6 +391,22 @@ def index_kline(symbol: str, period: str = "daily",
                 ttl=TTL_SLOW)
 
 
+@app.get("/api/intraday")
+def intraday_batch(symbols: str = "") -> dict[str, Any]:
+    """Batch intraday: one request for many symbols (homepage sparklines).
+    Per-symbol failures become null entries instead of failing the batch."""
+    syms = [s.strip() for s in symbols.split(",") if s.strip()]
+    if not syms:
+        raise HTTPException(400, "symbols is required (comma separated)")
+    out: dict[str, Any] = {}
+    for s in syms[:30]:
+        try:
+            out[s] = _run("get_intraday", s, ttl=TTL_INTRADAY).get("data")
+        except Exception:
+            out[s] = None
+    return {"data": out}
+
+
 @app.get("/api/intraday/{symbol}")
 def intraday(symbol: str) -> dict[str, Any]:
     return _run("get_intraday", symbol, ttl=TTL_INTRADAY)

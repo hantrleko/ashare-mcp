@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { api, type SearchHit } from "../api";
 
 /** Global stock search: debounced dropdown, Enter/arrows select -> /stock/:code. */
-export function SearchBox({ onPick, className = "" }: {
-  onPick?: (hit: SearchHit) => void; className?: string;
+export function SearchBox({ onPick, className = "", autoFocus = false }: {
+  onPick?: (hit: SearchHit) => void; className?: string; autoFocus?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -13,6 +13,7 @@ export function SearchBox({ onPick, className = "" }: {
   const nav = useNavigate();
   const boxRef = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seqRef = useRef(0);
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -26,14 +27,17 @@ export function SearchBox({ onPick, className = "" }: {
     if (timer.current) clearTimeout(timer.current);
     const query = q.trim();
     if (!query) { setHits([]); setOpen(false); return; }
+    const seq = ++seqRef.current;
     timer.current = setTimeout(async () => {
       try {
         const r = await api.search(query, 8);
+        // a slower earlier request must not overwrite newer results
+        if (seq !== seqRef.current) return;
         setHits(r.data);
         setOpen(true);
         setIdx(-1);
       } catch {
-        setHits([]);
+        if (seq === seqRef.current) setHits([]);
       }
     }, 250);
     return () => { if (timer.current) clearTimeout(timer.current); };
@@ -60,29 +64,35 @@ export function SearchBox({ onPick, className = "" }: {
   return (
     <div ref={boxRef} className={`relative ${className}`}>
       <input
+        role="combobox"
+        aria-expanded={open && hits.length > 0}
+        aria-controls="searchbox-listbox"
+        aria-activedescendant={idx >= 0 ? `searchbox-opt-${idx}` : undefined}
+        aria-autocomplete="list"
+        autoFocus={autoFocus}
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={onKey}
         onFocus={() => hits.length && setOpen(true)}
         placeholder="搜索代码 / 名称，如 600519 · 茅台"
-        className="w-full rounded border border-line bg-panel2 px-3 py-1.5 text-sm outline-none placeholder:text-slate-500 focus:border-slate-500"
+        className="w-full rounded border border-line bg-panel2 px-3 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus:border-border"
       />
       {open && hits.length > 0 && (
-        <ul className="absolute z-40 mt-1 w-full overflow-hidden rounded border border-line bg-panel2 shadow-xl">
+        <ul id="searchbox-listbox" role="listbox" aria-label="搜索结果" className="absolute z-40 mt-1 w-full overflow-hidden rounded border border-line bg-panel2 shadow-xl">
           {hits.map((h, i) => (
-            <li key={h.code}>
+            <li key={h.code} role="option" id={`searchbox-opt-${i}`} aria-selected={i === idx}>
               <button
                 onMouseEnter={() => setIdx(i)}
                 onClick={() => pick(h)}
                 className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${
-                  i === idx ? "bg-slate-700/50" : ""
+                  i === idx ? "bg-muted" : ""
                 }`}
               >
                 <span>
-                  <span className="num mr-2 text-slate-400">{h.code}</span>
+                  <span className="num mr-2 text-muted-foreground">{h.code}</span>
                   {h.name}
                 </span>
-                <span className="text-xs uppercase text-slate-500">{h.market}</span>
+                <span className="text-xs uppercase text-muted-foreground">{h.market}</span>
               </button>
             </li>
           ))}

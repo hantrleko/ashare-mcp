@@ -4,7 +4,9 @@ import { api, ApiError } from "../api";
 import { useAccount } from "../account";
 import { useToast } from "./Toast";
 import { fmtAmount } from "../format";
+import { ChevronDown, Plus } from "lucide-react";
 import { NEED_KEY, useCanMutate } from "../auth";
+import { Dialog } from "./Dialog";
 
 export function AccountSwitcher() {
   const { account, accounts, setAccount, refresh } = useAccount();
@@ -28,29 +30,48 @@ export function AccountSwitcher() {
     <div ref={ref} className="relative">
       <button
         onClick={() => { refresh().catch(() => {}); setOpen(!open); }}
-        className="flex items-center gap-1.5 rounded border border-line bg-panel px-2.5 py-1.5 text-sm text-slate-300 hover:bg-panel2"
+        onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded border border-line bg-panel px-2.5 py-1.5 text-sm text-foreground hover:bg-panel2"
         title="切换模拟账户"
       >
-        <span className="hidden text-slate-500 sm:inline">账户</span>
-        <span className="max-w-16 truncate text-slate-100 sm:max-w-24">
+        <span className="hidden text-muted-foreground sm:inline">账户</span>
+        <span className="max-w-16 truncate text-foreground sm:max-w-24">
           {cur?.name ?? account}
         </span>
-        <span className="text-xs text-slate-500">▾</span>
+        <ChevronDown className="size-3 text-muted-foreground" />
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
+        <div role="menu" aria-label="模拟账户"
+             onKeyDown={(e) => {
+               if (e.key === "Escape") { e.stopPropagation(); setOpen(false); }
+               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                 e.preventDefault();
+                 const items = [...(e.currentTarget.querySelectorAll("button"))]
+                   .filter((b) => !b.disabled);
+                 const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+                 const next = e.key === "ArrowDown"
+                   ? (cur + 1) % items.length
+                   : (cur - 1 + items.length) % items.length;
+                 items[next]?.focus();
+               }
+             }}
+             className="absolute right-0 top-full z-40 mt-1 w-64 overflow-hidden rounded-lg border border-line bg-panel shadow-xl">
           {accounts.map((a) => (
             <button
               key={a.id}
+              role="menuitemradio"
+              aria-checked={a.id === account}
               onClick={() => { setAccount(a.id); setOpen(false); }}
               className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-panel2 ${
-                a.id === account ? "bg-panel2 text-slate-100" : "text-slate-300"
+                a.id === account ? "bg-panel2 text-foreground" : "text-foreground"
               }`}
             >
               <span className="truncate">{a.name}
-                <span className="ml-1.5 text-xs text-slate-500">{a.id}</span>
+                <span className="ml-1.5 text-xs text-muted-foreground">{a.id}</span>
               </span>
-              <span className="num text-xs text-slate-400">
+              <span className="num text-xs text-muted-foreground">
                 {a.last_equity != null ? fmtAmount(a.last_equity) : "—"}
               </span>
             </button>
@@ -61,7 +82,7 @@ export function AccountSwitcher() {
             title={canMutate ? "" : NEED_KEY}
             className="w-full border-t border-line px-3 py-2 text-left text-sm text-up hover:bg-panel2 disabled:opacity-40"
           >
-            ＋ 新建账户
+            <Plus className="inline size-3.5 -translate-y-px" /> 新建账户
           </button>
         </div>
       )}
@@ -101,31 +122,27 @@ function CreateModal({ onClose, toast }: {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
-         onClick={onClose}>
-      <div className="w-80 rounded-lg border border-line bg-panel p-4 shadow-2xl"
-           onClick={(e) => e.stopPropagation()}>
-        <h3 className="mb-3 text-sm font-medium text-slate-200">新建模拟账户</h3>
-        <label className="mb-2 block text-xs text-slate-400">
+    <Dialog open onClose={onClose} title="新建模拟账户" className="max-w-xs">
+        <label className="mb-2 block text-xs text-muted-foreground">
           名称 <span className="text-up">*</span>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)}
-                 className="mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-slate-500" />
+                 className="mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-foreground outline-none focus:border-border" />
         </label>
-        <label className="mb-2 block text-xs text-slate-400">
+        <label className="mb-2 block text-xs text-muted-foreground">
           初始资金
           <input value={capital} onChange={(e) => setCapital(e.target.value)}
                  inputMode="decimal"
-                 className="num mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-slate-500" />
+                 className="num mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-foreground outline-none focus:border-border" />
         </label>
-        <label className="mb-3 block text-xs text-slate-400">
+        <label className="mb-3 block text-xs text-muted-foreground">
           账户 ID（可选，留空自动生成；a-z 0-9 _ - 最长32位）
           <input value={id} onChange={(e) => setId(e.target.value)}
-                 className="mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-slate-100 outline-none focus:border-slate-500" />
+                 className="mt-1 w-full rounded border border-line bg-panel2 px-2 py-1.5 text-sm text-foreground outline-none focus:border-border" />
         </label>
         {err && <div className="mb-2 text-xs text-up">{err}</div>}
         <div className="flex justify-end gap-2">
           <button onClick={onClose}
-                  className="rounded border border-line px-3 py-1.5 text-sm text-slate-400 hover:bg-panel2">
+                  className="rounded border border-line px-3 py-1.5 text-sm text-muted-foreground hover:bg-panel2">
             取消
           </button>
           <button onClick={submit} disabled={busy}
@@ -133,7 +150,6 @@ function CreateModal({ onClose, toast }: {
             {busy ? "创建中…" : "创建"}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

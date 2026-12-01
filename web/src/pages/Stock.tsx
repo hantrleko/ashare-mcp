@@ -3,15 +3,18 @@ import { useParams } from "react-router-dom";
 import {
   CandlestickSeries, HistogramSeries, LineSeries,
   createSeriesMarkers,
-  type ISeriesApi, type MouseEventParams,
+  type MouseEventParams,
 } from "lightweight-charts";
 import { api, type Bar, type Order, type Quote } from "../api";
 import { boll, macd, rsi, sma, toPts } from "../indicators";
 import { Card, EmptyState, ErrorBanner, PctText, Skeleton, Spinner } from "../components/ui";
-import { useChart } from "../components/chart";
-import { DOWN, UP, fmtAmount, fmtPct, fmtPrice, fmtSigned, todayYmd } from "../format";
+import { useChart, useSeriesEffect } from "../components/chart";
+import {
+  DOWN, UP, daysAgoYmd, fmtAmount, fmtPct, fmtPrice, fmtSigned, todayYmd,
+} from "../format";
 import { useToast } from "../components/Toast";
 import { useAccount } from "../account";
+import { useApi } from "../hooks/useApi";
 import { NEED_KEY, useCanMutate } from "../auth";
 import { ArrowDown, ArrowUp, Minus, Plus, Star } from "lucide-react";
 import { cssVar, onThemeChange, withAlpha } from "../theme";
@@ -23,6 +26,7 @@ import { InfoTip } from "../components/InfoTip";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 type RangeKey = "1y" | "3y" | "5y" | "all";
 type Indicator = "none" | "macd" | "rsi";
@@ -35,6 +39,7 @@ const RANGES: { k: RangeKey; label: string; days: number | null }[] = [
 ];
 
 export default function Stock() {
+  usePageTitle("个股");
   const { code = "" } = useParams();
   const toast = useToast();
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -72,36 +77,58 @@ export default function Stock() {
     return () => { dead = true; };
   }, [code, account, ovTick]);
 
+  // sequence guards: a slow response for an older request (previous stock or
+  // earlier poll) must never overwrite fresher state
+  const qSeq = useRef(0);
+  const kSeq = useRef(0);
+
+  // switching stocks: drop the previous stock's quote immediately so the
+  // header never shows stale prices next to the new code
+  useEffect(() => {
+    setQuote(null);
+    setQErr(null);
+    setBars([]);
+    setKLoading(true);
+    setKErr(null);
+    setLegend(null);
+  }, [code]);
+
   const loadQuote = useCallback(async () => {
+    const seq = ++qSeq.current;
     try {
       const r = await api.quote(code);
+      if (seq !== qSeq.current) return;
       setQuote(r.data);
       setQSrc(r.source || "");
       setQErr(null);
-    } catch (e) { setQErr(e); }
+    } catch (e) {
+      if (seq === qSeq.current) setQErr(e);
+    }
   }, [code]);
 
   const loadKline = useCallback(async () => {
+    const seq = ++kSeq.current;
     setKLoading(true);
     try {
       const days = RANGES.find((r) => r.k === range)?.days;
-      const start = days
-        ? new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10).replace(/-/g, "")
-        : "";
+      const start = days ? daysAgoYmd(days) : "";
       const r = await api.kline(code, period, start, "", adjust);
+      if (seq !== kSeq.current) return;
       setBars(r.data);
       setKErr(null);
     } catch (e) {
+      if (seq !== kSeq.current) return;
       setKErr(e);
       setBars([]);
-    } finally { setKLoading(false); }
+    } finally {
+      if (seq === kSeq.current) setKLoading(false);
+    }
   }, [code, period, adjust, range]);
 
-  useEffect(() => {
-    loadQuote();
-    const t = setInterval(loadQuote, 30_000);
-    return () => clearInterval(t);
-  }, [loadQuote]);
+  useApi(`quote:${code}`, async () => {
+    await loadQuote();
+    return true;
+  }, { interval: 30_000 });
   useEffect(() => { loadKline(); }, [loadKline]);
 
   const pct = quote?.pct_chg ??
@@ -117,7 +144,7 @@ export default function Stock() {
         <div>
           <div className="text-lg font-semibold">
             {quote?.name || code}
-            <span className="num ml-2 text-sm font-normal text-slate-500">{code}</span>
+            <span className="num ml-2 text-sm font-normal text-muted-foreground">{code}</span>
           </div>
           <div className="flex items-baseline gap-3">
             <span className={`num text-3xl font-semibold ${pct != null && pct > 0 ? "text-up" : pct != null && pct < 0 ? "text-down" : ""}`}>
@@ -140,7 +167,7 @@ export default function Stock() {
           <Hd label={<>PB<InfoTip term="PB" /></>} v={quote?.pb != null ? fmtPrice(quote.pb, 2) : "—"} />
         </div>
       </div>
-      <div className="text-xs text-slate-500">
+      <div className="text-xs text-muted-foreground">
         数据源 {qSrc || "—"}
         {quote?.note ? ` · ${quote.note}` : ""}
         {quote?.date ? ` · ${quote.date}` : ""}
@@ -171,13 +198,23 @@ export default function Stock() {
                 value={ind} onChange={(v) => setInd(v as Indicator)}
               />
               <button
+                type="button"
+                aria-pressed={showBoll}
                 onClick={() => setShowBoll(!showBoll)}
-                className={`rounded border px-2 py-1 ${showBoll ? "border-slate-500 bg-panel2 text-slate-100" : "border-line text-slate-400"}`}
+                className={`rounded border px-2 py-1 ${showBoll ? "border-border bg-panel2 text-foreground" : "border-line text-muted-foreground"}`}
               >
                 BOLL
               </button>
+              <span className="hidden items-center gap-2 text-[10px] sm:inline-flex" aria-label="均线图例">
+                {([["MA5", "#f0b90b"], ["MA20", "#7b7ff2"], ["MA60", "#aab2c0"]] as const).map(([l, c]) => (
+                  <span key={l} className="inline-flex items-center gap-1 text-muted-foreground">
+                    <span className="inline-block h-0.5 w-3 rounded" style={{ background: c }} />
+                    {l}
+                  </span>
+                ))}
+              </span>
               {legend && (
-                <span className="num ml-auto text-xs text-slate-400">
+                <span className="num ml-auto text-xs text-muted-foreground">
                   {legend.date} 开{fmtPrice(legend.open)} 高{fmtPrice(legend.high)}{" "}
                   低{fmtPrice(legend.low)} 收{fmtPrice(legend.close)} 量{fmtAmount(legend.volume)}手
                 </span>
@@ -221,7 +258,7 @@ export default function Stock() {
 function Hd({ label, v, cls = "" }: { label: React.ReactNode; v: string; cls?: string }) {
   return (
     <div>
-      <div className="text-slate-500">{label}</div>
+      <div className="text-muted-foreground">{label}</div>
       <div className={`num ${cls}`}>{v}</div>
     </div>
   );
@@ -236,24 +273,24 @@ function KChart({ bars, ind, boll: showBoll, onHover, cost, orders }: {
 }) {
   const paneH = ind === "none" ? 0 : 120;
   const { ref, chart } = useChart({ height: 420 + paneH });
-  const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
 
-  useEffect(() => {
-    if (!chart) return;
+  // useSeriesEffect removes every series on cleanup — toggling indicators,
+  // BOLL or refreshing orders never stacks duplicates. Height is driven by
+  // the container div below: autoSize follows it when paneH changes.
+  useSeriesEffect(chart, (c) => {
     let offAccent: (() => void) | undefined;
     const up = UP, down = DOWN;
-    const candle = chart.addSeries(CandlestickSeries, {
+    const candle = c.addSeries(CandlestickSeries, {
       upColor: up, downColor: down, borderUpColor: up, borderDownColor: down,
       wickUpColor: up, wickDownColor: down,
     });
-    seriesRef.current = candle;
     candle.setData(bars.map((b) => ({
       time: b.date, open: b.open, high: b.high, low: b.low, close: b.close,
     })));
-    const vol = chart.addSeries(HistogramSeries, {
+    const vol = c.addSeries(HistogramSeries, {
       priceScaleId: "vol", priceFormat: { type: "volume" },
     });
-    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     vol.setData(bars.map((b) => ({
       time: b.date, value: b.volume,
       color: b.close >= b.open ? "rgba(239,83,80,0.4)" : "rgba(38,166,154,0.4)",
@@ -286,46 +323,48 @@ function KChart({ bars, ind, boll: showBoll, onHover, cost, orders }: {
       if (markers.length) createSeriesMarkers(candle, markers);
     }
     // MAs
-    for (const [n, c] of [[5, "#f0b90b"], [20, "#7b7ff2"], [60, "#aab2c0"]] as const) {
-      const s = chart.addSeries(LineSeries, { color: c, lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    for (const [n, mc] of [[5, "#f0b90b"], [20, "#7b7ff2"], [60, "#aab2c0"]] as const) {
+      const s = c.addSeries(LineSeries, { color: mc, lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
       s.setData(toPts(bars, sma(bars, n)));
     }
     if (showBoll) {
       const b = boll(bars);
-      for (const [vals, c] of [[b.upper, "#c084fc"], [b.mid, "#f0b90b"], [b.lower, "#c084fc"]] as const) {
-        const s = chart.addSeries(LineSeries, { color: c as string, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
+      for (const [vals, bc] of [[b.upper, "#c084fc"], [b.mid, "#f0b90b"], [b.lower, "#c084fc"]] as const) {
+        const s = c.addSeries(LineSeries, { color: bc as string, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false });
         s.setData(toPts(bars, vals as (number | null)[]));
       }
     }
     if (ind === "macd") {
       const m = macd(bars);
-      const dif = chart.addSeries(LineSeries, { color: "#f0b90b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 1);
+      const dif = c.addSeries(LineSeries, { color: "#f0b90b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 1);
       dif.setData(toPts(bars, m.dif));
-      const dea = chart.addSeries(LineSeries, { color: cssVar("--color-accent"), lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 1);
+      const dea = c.addSeries(LineSeries, { color: cssVar("--color-accent"), lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 1);
       dea.setData(toPts(bars, m.dea));
       offAccent = onThemeChange(() =>
         dea.applyOptions({ color: cssVar("--color-accent") }));
-      const hist = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 1);
+      const hist = c.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 1);
       hist.setData(bars.flatMap((b, i) =>
         m.hist[i] == null ? [] : [{
           time: b.date, value: m.hist[i]!,
           color: m.hist[i]! >= 0 ? "rgba(239,83,80,0.6)" : "rgba(38,166,154,0.6)",
         }]));
     } else if (ind === "rsi") {
-      const r = chart.addSeries(LineSeries, { color: "#c084fc", lineWidth: 1, priceLineVisible: false }, 1);
+      const r = c.addSeries(LineSeries, { color: "#c084fc", lineWidth: 1, priceLineVisible: false }, 1);
       r.setData(toPts(bars, rsi(bars)));
     }
     const onMove = (p: MouseEventParams) => {
       const t = p.time as string | undefined;
       onHover(t ? bars.find((b) => b.date === t) ?? null : null);
     };
-    chart.subscribeCrosshairMove(onMove);
-    chart.timeScale().fitContent();
-    return () => { offAccent?.(); chart.unsubscribeCrosshairMove(onMove); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chart, bars, ind, showBoll, cost, orders]);
+    c.subscribeCrosshairMove(onMove);
+    c.timeScale().fitContent();
+    return () => { offAccent?.(); c.unsubscribeCrosshairMove(onMove); };
+  }, [bars, ind, showBoll, cost, orders]);
 
-  return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
+  return (
+    <div ref={ref} style={{ height: 420 + paneH }}
+         className="w-full min-w-0 overflow-hidden transition-[height] duration-200" />
+  );
 }
 
 /* ---------- quick trade ---------- */
@@ -377,11 +416,11 @@ function QuickTrade({ code, quote, toast, onTraded }: {
     <Card title="快捷交易" className="h-fit">
       <div className="space-y-3 text-sm">
         <div className="flex justify-between">
-          <span className="text-slate-400">现价</span>
+          <span className="text-muted-foreground">现价</span>
           <span className="num">{fmtPrice(price)}</span>
         </div>
         <div>
-          <label className="mb-1 block text-slate-400">股数（100的倍数）</label>
+          <label className="mb-1 block text-muted-foreground">股数（100的倍数）</label>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="icon" className="size-7 shrink-0"
               aria-label="减少100股"
@@ -400,7 +439,7 @@ function QuickTrade({ code, quote, toast, onTraded }: {
             </Button>
           </div>
         </div>
-        <div className="space-y-1 border-t border-line pt-2 text-xs text-slate-400">
+        <div className="space-y-1 border-t border-line pt-2 text-xs text-muted-foreground">
           <div className="flex justify-between"><span>预估金额</span><span className="num">{fmtAmount(amount)}</span></div>
           <div className="flex justify-between"><span>预估费用(买)</span><span className="num">{fee.toFixed(2)}</span></div>
           <div className="flex justify-between"><span>可买(约)</span><span className="num">{Math.max(0, maxLots)}手</span></div>
@@ -425,7 +464,7 @@ function QuickTrade({ code, quote, toast, onTraded }: {
             卖出
           </Button>
         </div>
-        <p className="text-xs text-slate-500">模拟盘 · 1手=100股 · T+1 · 涨跌停校验</p>
+        <p className="text-xs text-muted-foreground">模拟盘 · 1手=100股 · T+1 · 涨跌停校验</p>
       </div>
     </Card>
   );
@@ -483,7 +522,7 @@ function cell(v: unknown): string {
 }
 
 function SrcCap({ src }: { src: string }) {
-  return src ? <p className="mt-2 text-xs text-slate-500">数据源 {src}</p> : null;
+  return src ? <p className="mt-2 text-xs text-muted-foreground">数据源 {src}</p> : null;
 }
 
 function FlowTab({ code }: { code: string }) {
@@ -505,9 +544,8 @@ function FlowTab({ code }: { code: string }) {
 
 function FlowChart({ rows, kkey }: { rows: Record<string, unknown>[]; kkey: string }) {
   const { ref, chart } = useChart({ height: 180 });
-  useEffect(() => {
-    if (!chart) return;
-    const s = chart.addSeries(HistogramSeries, {});
+  useSeriesEffect(chart, (c) => {
+    const s = c.addSeries(HistogramSeries, {});
     const dateKey = Object.keys(rows[0]).find((k) => k.includes("日期") || k === "date") ?? "date";
     s.setData(rows.flatMap((r) => {
       const v = Number(r[kkey]);
@@ -515,8 +553,8 @@ function FlowChart({ rows, kkey }: { rows: Record<string, unknown>[]; kkey: stri
       if (!t || Number.isNaN(v)) return [];
       return [{ time: t.slice(0, 10), value: v, color: v >= 0 ? "rgba(239,83,80,0.7)" : "rgba(38,166,154,0.7)" }];
     }));
-    chart.timeScale().fitContent();
-  }, [chart, rows, kkey]);
+    c.timeScale().fitContent();
+  }, [rows, kkey]);
   return <div ref={ref} className="mb-3 w-full min-w-0 overflow-hidden" />;
 }
 
@@ -535,8 +573,8 @@ function FinTab({ code }: { code: string }) {
 /** Financial trend chart: revenue & net-profit bars + ROE/GM% lines. */
 function FinChart({ rows }: { rows: Record<string, unknown>[] }) {
   const { ref, chart } = useChart({ height: 240 });
-  useEffect(() => {
-    if (!chart || !rows.length) return;
+  useSeriesEffect(chart, (c) => {
+    if (!rows.length) return;
     const keys = Object.keys(rows[0]);
     const find = (...pats: string[]) =>
       keys.find((k) => pats.some((p) => k.includes(p)));
@@ -568,8 +606,8 @@ function FinChart({ rows }: { rows: Record<string, unknown>[] }) {
     const rs = moneyScale(revK || npK);
     const mk = (k: string | undefined, color: string, scale = 1) => {
       if (!k) return;
-      const s = chart.addSeries(HistogramSeries, { color, priceFormat: { type: "volume" }, priceScaleId: "money" });
-      chart.priceScale("money").applyOptions({ scaleMargins: { top: 0.2, bottom: 0.2 }, visible: false });
+      const s = c.addSeries(HistogramSeries, { color, priceFormat: { type: "volume" }, priceScaleId: "money" });
+      c.priceScale("money").applyOptions({ scaleMargins: { top: 0.2, bottom: 0.2 }, visible: false });
       s.setData(data.flatMap((x) => {
         const v = num(x.r[k]);
         return v == null ? [] : [{ time: x.t, value: v * scale }];
@@ -578,10 +616,10 @@ function FinChart({ rows }: { rows: Record<string, unknown>[] }) {
     const acc = cssVar("--color-accent");
     mk(revK, withAlpha(acc, 0.75), rs);         // 营业总收入 (亿)
     mk(npK, "rgba(240,185,11,0.85)", rs);        // 归母净利润 (亿)
-    chart.applyOptions({ leftPriceScale: { visible: true, borderColor: "rgba(148,163,184,0.4)" } });
+    c.applyOptions({ leftPriceScale: { visible: true, borderColor: "rgba(148,163,184,0.4)" } });
     const ln = (k: string | undefined, color: string) => {
       if (!k) return;
-      const s = chart.addSeries(LineSeries, { color, lineWidth: 2, priceScaleId: "left", priceLineVisible: false, lastValueVisible: false });
+      const s = c.addSeries(LineSeries, { color, lineWidth: 2, priceScaleId: "left", priceLineVisible: false, lastValueVisible: false });
       s.setData(data.flatMap((x) => {
         const v = num(x.r[k]);
         return v == null ? [] : [{ time: x.t, value: v }];
@@ -589,12 +627,12 @@ function FinChart({ rows }: { rows: Record<string, unknown>[] }) {
     };
     ln(roeK, "#f472b6");                          // ROE %
     ln(gmK, "#06b6d4");                           // 毛利率 %
-    chart.timeScale().fitContent();
-  }, [chart, rows]);
+    c.timeScale().fitContent();
+  }, [rows]);
   if (!rows.length) return null;
   return (
     <div className="mb-3">
-      <div className="mb-1 flex flex-wrap gap-3 text-xs text-slate-500">
+      <div className="mb-1 flex flex-wrap gap-3 text-xs text-muted-foreground">
         <span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "var(--color-accent)" }} />营业总收入(亿)</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "rgba(240,185,11,0.85)" }} />归母净利润(亿)</span>
         <span><i className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: "#f472b6" }} />ROE%(右轴)</span>
@@ -640,7 +678,7 @@ function FactorTab({ code }: { code: string }) {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           {items.map(([label, , v]) => (
             <div key={label} className="rounded border border-line bg-panel2 px-3 py-2">
-              <div className="text-xs text-slate-500">{label}</div>
+              <div className="text-xs text-muted-foreground">{label}</div>
               <div className={`num text-sm ${v != null && label.startsWith("20日收益") || label.startsWith("60日") || label.startsWith("120日") || label.startsWith("vs") ? (v != null && v > 0 ? "text-up" : v != null && v < 0 ? "text-down" : "") : ""}`}>
                 {v == null ? "—" : label === "Beta(120d)" ? v.toFixed(2) : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}
               </div>
@@ -648,7 +686,7 @@ function FactorTab({ code }: { code: string }) {
           ))}
         </div>
       )}
-      {data && <p className="mt-2 text-xs text-slate-500">{String(f.bars ?? "")} 根K线 · 数据源 {src}</p>}
+      {data && <p className="mt-2 text-xs text-muted-foreground">{String(f.bars ?? "")} 根K线 · 数据源 {src}</p>}
     </div>
   );
 }
@@ -659,7 +697,7 @@ function AnnTab({ code }: { code: string }) {
     () => api.announcements(code, day), [code, day]);
   return (
     <div>
-      <div className="mb-2 flex items-center gap-2 text-xs text-slate-400">
+      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
         日期(YYYYMMDD，留空=今天)
         <Input
           value={day} onChange={(e) => setDay(e.target.value)} placeholder={todayYmd()}
@@ -678,13 +716,13 @@ function AnnTab({ code }: { code: string }) {
                 return (
                   <li key={i} className="flex items-baseline justify-between gap-3 py-2">
                     {url ? (
-                      <a href={url} target="_blank" rel="noreferrer" className="text-slate-200 hover:text-up hover:underline">{title}</a>
+                      <a href={url} target="_blank" rel="noreferrer" className="text-foreground hover:text-up hover:underline">{title}</a>
                     ) : <span>{title}</span>}
-                    <span className="num shrink-0 text-xs text-slate-500">{dt}</span>
+                    <span className="num shrink-0 text-xs text-muted-foreground">{dt}</span>
                   </li>
                 );
               })}
-              {data.length === 0 && <li className="py-4 text-center text-slate-500">暂无公告</li>}
+              {data.length === 0 && <li className="py-4 text-center text-muted-foreground">暂无公告</li>}
             </ul>
           )}
           <SrcCap src={src} />
@@ -722,7 +760,7 @@ function PeersTab({ code }: { code: string }) {
   return (
     <div>
       <ErrorBanner error={err} onRetry={reload} />
-      <div className="mb-2 text-xs text-slate-500">
+      <div className="mb-2 text-xs text-muted-foreground">
         {data.industry} · 共{data.count}家 · 显示市值前{data.peers.length}家 · 行业：申万一级；ROE为PB/PE估算
       </div>
       <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -738,7 +776,7 @@ function PeersTab({ code }: { code: string }) {
               <div className="mt-1 h-1.5 rounded bg-border/60">
                 <div className="h-1.5 rounded bg-accent" style={{ width: `${p ?? 0}%` }} />
               </div>
-              <div className="mt-1 text-[10px] text-slate-500">
+              <div className="mt-1 text-[10px] text-muted-foreground">
                 行业中位 {fmtM(k, med)}
               </div>
             </div>

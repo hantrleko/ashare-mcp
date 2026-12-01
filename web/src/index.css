@@ -12,6 +12,23 @@
   --color-line: #222a3a;
   --color-accent: #3b82f6;
   --color-chart-text: #8b93a7;
+
+  /* semantic state colours — dark-theme values, overridden per-theme below.
+   * <x> = readable text/icon, <x>-soft = tinted surface, <x>-line = border,
+   * <x>-solid = solid button background. */
+  --color-danger: #f87171;
+  --color-danger-soft: rgb(69 10 10 / 0.4);
+  --color-danger-line: rgb(127 29 29 / 0.6);
+  --color-danger-solid: #b91c1c;
+  --color-success: #34d399;
+  --color-success-soft: rgb(2 44 34 / 0.6);
+  --color-success-line: rgb(6 95 70 / 0.8);
+  --color-warning: #fbbf24;
+  --color-warning-soft: rgb(69 26 3 / 0.3);
+  --color-warning-line: rgb(146 64 14 / 0.6);
+  --color-info: #38bdf8;
+  --color-info-soft: rgb(8 47 73 / 0.6);
+  --color-info-line: rgb(7 89 133 / 0.8);
 }
 
 /* shadcn semantic tokens mapped onto our palette */
@@ -64,6 +81,20 @@
   --color-emerald-400: #047857;
   --color-amber-400: #b45309;
   --color-sky-400: #0369a1;
+  /* semantic state colours, light values */
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fef2f2;
+  --color-danger-line: #fecaca;
+  --color-danger-solid: #dc2626;
+  --color-success: #047857;
+  --color-success-soft: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-warning: #b45309;
+  --color-warning-soft: #fffbeb;
+  --color-warning-line: #fde68a;
+  --color-info: #0369a1;
+  --color-info-soft: #f0f9ff;
+  --color-info-line: #bae6fd;
 }
 
 html, body, #root {

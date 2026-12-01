@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LineSeries } from "lightweight-charts";
 import { api, ApiError, type Order, type PaperStatus, type Position, type Trigger, type EquityPoint, type SchedulerStatus } from "../api";
 import { Card, EmptyState, ErrorBanner, PctText, Spinner } from "../components/ui";
-import { useChart } from "../components/chart";
+import { useChart, useSeriesEffect } from "../components/chart";
 import { fmtNum, fmtPrice, fmtSigned, signedClass } from "../format";
 import { useToast } from "../components/Toast";
 import { SearchBox } from "../components/SearchBox";
@@ -19,8 +19,10 @@ import {
 import { PageIntro } from "../components/Intro";
 import { InfoTip } from "../components/InfoTip";
 import { DemoButton } from "../components/Demo";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 export default function Paper() {
+  usePageTitle("模拟盘");
   const toast = useToast();
   const canMutate = useCanMutate();
   const { account, accounts, setAccount, refresh } = useAccount();
@@ -46,6 +48,12 @@ export default function Paper() {
     finally { setLoading(false); }
   }, [account]);
   useEffect(() => { setLoading(true); load(); }, [load]);
+  // condition-order fills elsewhere (scheduler) refresh the account too
+  useEffect(() => {
+    const onTrade = () => load();
+    window.addEventListener("ashare:trades", onTrade);
+    return () => window.removeEventListener("ashare:trades", onTrade);
+  }, [load]);
   useEffect(() => {
     api.scheduler().then(setSched).catch(() => {});
   }, []);
@@ -69,7 +77,7 @@ export default function Paper() {
       <PageIntro page="paper" />
       <ErrorBanner error={err} onRetry={load} />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-muted-foreground">
           A股规则：1手=100股 · T+1<InfoTip term="T+1" /> · 涨跌停校验 · 佣金万2.5(最低5元)+印花税万5(卖出)+过户费万0.1
         </p>
         <AccountHeader
@@ -216,7 +224,7 @@ function AccountHeader({ name, isDefault, canMutate = true, onRenamed, onDeleted
 
   return (
     <div className="flex items-center gap-2 text-sm">
-      <span className="text-slate-500">当前账户</span>
+      <span className="text-muted-foreground">当前账户</span>
       {renaming ? (
         <>
           <Input autoFocus value={val} onChange={(e) => setVal(e.target.value)}
@@ -248,7 +256,7 @@ function AccountHeader({ name, isDefault, canMutate = true, onRenamed, onDeleted
             ) : (
               <Button variant="outline" size="sm" onClick={() => setConfirmDel(true)} disabled={!canMutate}
                       title={canMutate ? "" : NEED_KEY}
-                      className="border-red-800/60 text-red-400 hover:bg-red-950/40 hover:text-red-300">删除</Button>
+                      className="border-danger-line text-danger hover:bg-danger-soft">删除</Button>
             )
           )}
         </>
@@ -295,7 +303,7 @@ function AllocationDonut({ pos, cash }: { pos: Position[]; cash: number }) {
         {arcs.map((a) => (
           <div key={a.label} className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-sm" style={{ background: a.color }} />
-            <span className="text-slate-400">{a.label}</span>
+            <span className="text-muted-foreground">{a.label}</span>
             <span className="num ml-auto pl-2">{a.pct.toFixed(1)}%</span>
           </div>
         ))}
@@ -307,7 +315,7 @@ function AllocationDonut({ pos, cash }: { pos: Position[]; cash: number }) {
 function Stat({ label, v, cls = "", sub }: { label: string; v: string; cls?: string; sub?: React.ReactNode }) {
   return (
     <div className="rounded-lg border border-line bg-panel px-4 py-3">
-      <div className="text-xs text-slate-500">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`num text-lg font-medium ${cls}`}>{v}</div>
       {sub}
     </div>
@@ -316,27 +324,28 @@ function Stat({ label, v, cls = "", sub }: { label: string; v: string; cls?: str
 
 function EquityChart({ pts }: { pts: EquityPoint[] }) {
   const { ref, chart } = useChart({ height: 220 });
-  useEffect(() => {
-    if (!chart) return;
-    const s = chart.addSeries(LineSeries, {
+  useSeriesEffect(chart, (c) => {
+    const s = c.addSeries(LineSeries, {
       color: cssVar("--color-accent"), lineWidth: 2,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
-      // keep a sensible ±0.5% window when equity is flat
-      autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      // widen a flat line to a sensible ±0.5% window — but never narrower
+      // than the data itself, otherwise real moves get clipped away
+      autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
         const r = orig();
         if (!r) return r;
         const mid = (r.priceRange.minValue + r.priceRange.maxValue) / 2;
-        const half = Math.max(mid * 0.005, 1);
+        const halfData = (r.priceRange.maxValue - r.priceRange.minValue) / 2;
+        const half = Math.max(halfData, mid * 0.005, 1);
         r.priceRange = { minValue: mid - half, maxValue: mid + half };
         return r;
       },
     });
     s.setData(pts.map((p) => ({ time: (p.date || "").slice(0, 10), value: p.equity })));
-    chart.timeScale().fitContent();
+    c.timeScale().fitContent();
     const off = onThemeChange(() =>
       s.applyOptions({ color: cssVar("--color-accent") }));
     return () => off();
-  }, [chart, pts]);
+  }, [pts]);
   return <div ref={ref} className="w-full min-w-0 overflow-hidden" />;
 }
 
@@ -383,11 +392,11 @@ function TriggerPanel({ account, trigs, sched, onChange, toast, canMutate = true
 
   const badge = (s: string) => {
     const m: Record<string, string> = {
-      pending: "border-amber-700 text-amber-400",
-      filled: "border-emerald-700 text-emerald-400",
-      failed: "border-red-700 text-red-400",
-      cancelled: "border-slate-600 text-slate-500",
-      filling: "border-sky-700 text-sky-400",
+      pending: "border-warning-line text-warning",
+      filled: "border-success-line text-success",
+      failed: "border-danger-line text-danger",
+      cancelled: "border-border text-muted-foreground",
+      filling: "border-info-line text-info",
     };
     const cn: Record<string, string> = {
       pending: "待触发", filled: "已成交", failed: "失败", cancelled: "已取消", filling: "成交中",
@@ -400,7 +409,7 @@ function TriggerPanel({ account, trigs, sched, onChange, toast, canMutate = true
       title="条件单"
       extra={<Button variant="outline" size="sm" onClick={check}>立即检查</Button>}
     >
-      <p className="mb-2 text-xs text-slate-500">
+      <p className="mb-2 text-xs text-muted-foreground">
         {sched?.enabled
           ? `盘中每分钟自动检查条件单 · 上次检查 ${sched.last_trigger_check ?? "—"}`
           : "自动检查未启用，查看账户时检查"}
@@ -449,13 +458,13 @@ function TriggerPanel({ account, trigs, sched, onChange, toast, canMutate = true
                   <TableCell>{t.condition}</TableCell>
                   <TableCell className="num">{fmtPrice(t.trigger_price)}</TableCell>
                   <TableCell className="num">{t.shares}</TableCell>
-                  <TableCell>{badge(t.status)}{t.error ? <span className="ml-1 text-red-400">{t.error}</span> : null}</TableCell>
+                  <TableCell>{badge(t.status)}{t.error ? <span className="ml-1 text-danger">{t.error}</span> : null}</TableCell>
                   <TableCell className="num">{t.filled_price != null ? fmtPrice(t.filled_price) : "—"}</TableCell>
                   <TableCell className="num text-muted-foreground">{t.created_at.replace("T", " ")}</TableCell>
                   <TableCell>
                     {t.status === "pending" && (
                       <Button variant="ghost" size="sm" onClick={() => cancel(t.id)}
-                        className="h-6 px-1.5 text-muted-foreground hover:text-red-400">取消</Button>
+                        className="h-6 px-1.5 text-muted-foreground hover:text-danger">取消</Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -483,7 +492,7 @@ function ResetCard({ account, canMutate = true, onDone }: {
       {!open ? (
         <Button variant="outline" onClick={() => setOpen(true)} disabled={!canMutate}
           title={canMutate ? "" : NEED_KEY}
-          className="border-red-800/60 text-red-400 hover:bg-red-950/40 hover:text-red-300">
+          className="border-danger-line text-danger hover:bg-danger-soft">
           重置账户（清空持仓与订单）
         </Button>
       ) : (

@@ -36,6 +36,8 @@ export default function BtPortfolio({ initial, autoRun }: {
   const [capital, setCapital] = useState(1_000_000);
   const [slip, setSlip] = useState(0);
   const [res, setRes] = useState<PortfolioResult | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const ran = useRef(false);
@@ -48,12 +50,13 @@ export default function BtPortfolio({ initial, autoRun }: {
   const run = async () => {
     setBusy(true); setErr(null); setRes(null);
     try {
-      setRes(await api.backtestPortfolio({
+      const out = await api.backtestPortfolio({
         symbols: codes, weighting, rebalance: reb, start, end,
         capital, slippage_bps: slip, min_trade_value: 5000, benchmark: bench,
-      }));
-    } catch (e) { setErr(e); }
-    finally { setBusy(false); }
+      });
+      if (aliveRef.current) setRes(out);
+    } catch (e) { if (aliveRef.current) setErr(e); }
+    finally { if (aliveRef.current) setBusy(false); }
   };
 
   useEffect(() => {
@@ -66,7 +69,7 @@ export default function BtPortfolio({ initial, autoRun }: {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         每周/月/季首个交易日按前一收盘权重开盘调仓（先卖后买）· 停牌按最近收盘估值当日不交易 · 涨跌停开盘无法成交
       </p>
       <Card title="组合参数">
@@ -81,7 +84,7 @@ export default function BtPortfolio({ initial, autoRun }: {
               </button>
             </span>
           ))}
-          {codes.length === 0 && <span className="text-xs text-slate-500">添加 2–50 只股票</span>}
+          {codes.length === 0 && <span className="text-xs text-muted-foreground">添加 2–50 只股票</span>}
         </div>
         <SearchBox className="mb-3" onPick={addCode} />
         <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -132,7 +135,7 @@ function PfResult({ res, names }: { res: PortfolioResult; names: Record<string, 
         <M label={<>年换手<InfoTip term="组合换手率" /></>} v={res.annual_turnover != null ? res.annual_turnover.toFixed(2) + "×" : "—"} />
         <M label="调仓/拦截" v={`${res.num_rebalances}次 / ${res.blocked_orders}笔`} />
       </div>
-      <p className="text-xs text-slate-500">
+      <p className="text-xs text-muted-foreground">
         {res.symbols.join(" ")} · {res.start}–{res.end} · 基准 {res.benchmark}
         {res.skipped_symbols.length > 0 && ` · 跳过 ${res.skipped_symbols.join(",")}`}
       </p>
@@ -184,7 +187,7 @@ function PfResult({ res, names }: { res: PortfolioResult; names: Record<string, 
         </Card>
       )}
       {res.notes.length > 0 && (
-        <p className="text-xs text-slate-500">{res.notes.join(" · ")}</p>
+        <p className="text-xs text-muted-foreground">{res.notes.join(" · ")}</p>
       )}
     </>
   );
@@ -207,7 +210,7 @@ function PfCurve({ res }: { res: PortfolioResult }) {
   }, [chart, res]);
   return (
     <div>
-      <div className="mb-1 flex gap-4 text-xs text-slate-400">
+      <div className="mb-1 flex gap-4 text-xs text-muted-foreground">
         <span><span className="mr-1 inline-block h-0.5 w-4 bg-accent align-middle" />组合</span>
         <span><span className="mr-1 inline-block h-0.5 w-4 align-middle" style={{ background: BENCHMARK }} />基准</span>
       </div>
@@ -240,7 +243,7 @@ function Contribution({ data }: { data: { code: string; name: string; pnl: numbe
           </div>
         );
       })}
-      {data.length > 15 && <p className="text-xs text-slate-500">…共 {data.length} 只</p>}
+      {data.length > 15 && <p className="text-xs text-muted-foreground">…共 {data.length} 只</p>}
     </div>
   );
 }

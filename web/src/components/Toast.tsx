@@ -17,14 +17,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2">
+      <div aria-live="polite"
+           className="fixed bottom-16 right-3 z-50 max-w-[calc(100vw-1.5rem)] space-y-2 sm:bottom-4 sm:right-4">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`rounded border px-4 py-2 text-sm shadow-lg ${
+            role={t.kind === "err" ? "alert" : "status"}
+            className={`rounded border bg-popover px-4 py-2 text-sm shadow-lg ${
               t.kind === "ok"
-                ? "border-emerald-800 bg-emerald-950/90 text-emerald-300"
-                : "border-red-800 bg-red-950/90 text-red-300"
+                ? "border-success-line text-success"
+                : "border-danger-line text-danger"
             }`}
           >
             {t.text}

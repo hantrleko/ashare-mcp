@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, SlidersHorizontal } from "lucide-react";
 import { api, type IndustryInfo, type ScreenIn, type ScreenResult, type ScreenRow } from "../api";
 import { Card, EmptyState, ErrorBanner, Skeleton } from "../components/ui";
-import { fmtAmount, fmtNum, fmtPrice, signedClass } from "../format";
+import { fmtAmount, fmtNum, fmtPrice, signedClass, todayIso } from "../format";
 import { useToast } from "../components/Toast";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import { PrewarmLine } from "./Home";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 const WATCH_KEY = "ashare_watchlist";
 const SAVED_KEY = "ashare.screens";
@@ -153,7 +154,7 @@ function cell(k: string, r: ScreenRow) {
   const v = r[k as keyof ScreenRow] as number | string | null | undefined;
   switch (k) {
     case "code":
-      return <Link className="text-slate-200 hover:text-up hover:underline" to={`/stock/${r.code}`}>{r.code}</Link>;
+      return <Link className="text-foreground hover:text-up hover:underline" to={`/stock/${r.code}`}>{r.code}</Link>;
     case "board": return BOARD_LABEL[r.board] ?? r.board;
     case "price": return fmtPrice(v as number);
     case "pct_chg": {
@@ -176,6 +177,7 @@ function cell(k: string, r: ScreenRow) {
 }
 
 export default function Screener() {
+  usePageTitle("选股");
   const [form, setForm] = useState<FormState>(emptyForm);
   const [sort, setSort] = useState<{ by: string; desc: boolean }>({ by: "mkt_cap", desc: true });
   const [industries, setIndustries] = useState<IndustryInfo[]>([]);
@@ -243,7 +245,7 @@ export default function Screener() {
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `screen_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `screen_${todayIso()}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -314,22 +316,22 @@ export default function Screener() {
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs sm:grid-cols-3 lg:grid-cols-4">
             {RANGE_DEFS.map((d) => (
               <div key={d.k} className="flex min-w-0 items-center gap-1">
-                <span className="w-[4.5rem] shrink-0 text-slate-500">{d.label}{d.unit ?? ""}{RANGE_TIPS[d.k] && <InfoTip term={RANGE_TIPS[d.k]} />}</span>
+                <span className="w-[4.5rem] shrink-0 text-muted-foreground">{d.label}{d.unit ?? ""}{RANGE_TIPS[d.k] && <InfoTip term={RANGE_TIPS[d.k]} />}</span>
                 {boundInput(d.k, "min")}{boundInput(d.k, "max")}
               </div>
             ))}
             {MOM_DEFS.map((d) => (
               <div key={d.k} className="flex min-w-0 items-center gap-1" title="动量需逐只取K线，候选限200只">
-                <span className="w-[4.5rem] shrink-0 text-slate-500">{d.label}<InfoTip term={d.k} label={d.label.replace("%", "")} /></span>
+                <span className="w-[4.5rem] shrink-0 text-muted-foreground">{d.label}<InfoTip term={d.k} label={d.label.replace("%", "")} /></span>
                 {boundInput(d.k, "min")}{boundInput(d.k, "max")}
               </div>
             ))}
           </div>
-          <p className="text-xs text-slate-500">动量筛选需逐只下载K线，候选股票超过 200 只会报错，请先收紧其他条件。</p>
+          <p className="text-xs text-muted-foreground">动量筛选需逐只下载K线，候选股票超过 200 只会报错，请先收紧其他条件。</p>
 
           <div className="flex flex-wrap items-center gap-3 text-xs">
             {BOARDS.map((b) => (
-              <label key={b.k} className="flex items-center gap-1 text-slate-300">
+              <label key={b.k} className="flex items-center gap-1 text-foreground">
                 <input type="checkbox" checked={form.boards.includes(b.k)}
                   onChange={(e) => setForm((f) => ({
                     ...f, boards: e.target.checked ? [...f.boards, b.k] : f.boards.filter((x) => x !== b.k),
@@ -338,12 +340,12 @@ export default function Screener() {
               </label>
             ))}
             <span className="mx-1 h-4 w-px bg-line" />
-            <label className="flex items-center gap-1 text-slate-300">
+            <label className="flex items-center gap-1 text-foreground">
               <input type="checkbox" checked={form.exSt}
                 onChange={(e) => setForm((f) => ({ ...f, exSt: e.target.checked }))} />
               剔除ST
             </label>
-            <label className="flex items-center gap-1 text-slate-300">
+            <label className="flex items-center gap-1 text-foreground">
               <input type="checkbox" checked={form.exSusp}
                 onChange={(e) => setForm((f) => ({ ...f, exSusp: e.target.checked }))} />
               剔除停牌
@@ -351,7 +353,7 @@ export default function Screener() {
           </div>
 
           <details className="text-xs">
-            <summary className="cursor-pointer text-slate-400 hover:text-slate-200">
+            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
               行业筛选{form.inds.length ? `（已选 ${form.inds.length}）` : "（不限）"}
             </summary>
             <div className="mt-2">
@@ -359,12 +361,12 @@ export default function Screener() {
                 className="mb-2 w-40" />
               <div className="grid max-h-40 grid-cols-2 gap-y-1 overflow-y-auto sm:grid-cols-4 lg:grid-cols-6">
                 {indShown.map((i) => (
-                  <label key={i.name} className="flex items-center gap-1 text-slate-300">
+                  <label key={i.name} className="flex items-center gap-1 text-foreground">
                     <input type="checkbox" checked={form.inds.includes(i.name)}
                       onChange={(e) => setForm((f) => ({
                         ...f, inds: e.target.checked ? [...f.inds, i.name] : f.inds.filter((x) => x !== i.name),
                       }))} />
-                    {i.name} <span className="text-slate-500">({i.count})</span>
+                    {i.name} <span className="text-muted-foreground">({i.count})</span>
                   </label>
                 ))}
               </div>
@@ -405,10 +407,10 @@ export default function Screener() {
           </Button>
         </div>
       }>
-        {res?.notes.map((n) => <p key={n} className="mb-1 text-xs text-slate-500">{n}</p>)}
+        {res?.notes.map((n) => <p key={n} className="mb-1 text-xs text-muted-foreground">{n}</p>)}
         <ErrorBanner error={err} onRetry={() => run()} />
         {loading && momPending && (
-          <p className="mb-2 text-xs text-slate-400">动量需逐只计算K线，首次可能需 1–3 分钟，之后走本地缓存。</p>
+          <p className="mb-2 text-xs text-muted-foreground">动量需逐只计算K线，首次可能需 1–3 分钟，之后走本地缓存。</p>
         )}
         {loading && !res ? <Skeleton rows={8} /> : res ? (
           <div className="min-w-0 overflow-x-auto">
@@ -456,7 +458,7 @@ export default function Screener() {
                       <input type="checkbox" checked={sel.has(r.code)}
                         onChange={(e) => setSel((s) => {
                           const n = new Set(s);
-                          e.target.checked ? n.add(r.code) : n.delete(r.code);
+                          if (e.target.checked) n.add(r.code); else n.delete(r.code);
                           return n;
                         })} />
                     </TableCell>

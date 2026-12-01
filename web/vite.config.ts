@@ -12,9 +12,15 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor_react: ["react", "react-dom", "react-router-dom"],
-          vendor_charts: ["lightweight-charts"],
+        // match by module path: the array form only catches package entry
+        // points, so react-dom/client and the jsx runtime leaked into the
+        // app bundle (180KB re-downloaded on every app change)
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("lightweight-charts")) return "vendor_charts";
+          if (/node_modules\/(react|react-dom|react-router|scheduler)\//.test(id))
+            return "vendor_react";
+          return undefined;
         },
       },
     },

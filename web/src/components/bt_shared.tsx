@@ -21,7 +21,7 @@ export function Field({ label, children }: { label: React.ReactNode; children: R
 export function M({ label, v, cls = "" }: { label: React.ReactNode; v: string; cls?: string }) {
   return (
     <div className="rounded-lg border border-line bg-panel px-4 py-3">
-      <div className="text-xs text-slate-500">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`num text-base font-medium ${cls}`}>{v}</div>
     </div>
   );
@@ -72,7 +72,7 @@ export function MonthlyHeatmap({ data }: { data: { month: string; ret: number }[
     <div className="overflow-x-auto">
       <table className="w-full text-center text-xs">
         <thead>
-          <tr className="text-slate-500">
+          <tr className="text-muted-foreground">
             <th className="py-1 text-left font-normal">年份</th>
             {Array.from({ length: 12 }, (_, i) => (
               <th key={i} className="num px-1 py-1 font-normal">{i + 1}月</th>
@@ -82,7 +82,7 @@ export function MonthlyHeatmap({ data }: { data: { month: string; ret: number }[
         <tbody>
           {years.map((y) => (
             <tr key={y}>
-              <td className="num py-0.5 pr-2 text-left text-slate-400">{y}</td>
+              <td className="num py-0.5 pr-2 text-left text-muted-foreground">{y}</td>
               {Array.from({ length: 12 }, (_, i) => {
                 const r = byYear.get(y)!.get(i + 1);
                 const c = cell(r);

@@ -5,11 +5,12 @@ import {
   FlaskConical, ListPlus, ScanSearch, Trophy, X,
   type LucideIcon,
 } from "lucide-react";
-import { api, type EquityPoint, type OverviewData, type PaperStatus, type PrewarmStatus, type Quote } from "../api";
+import { api, type EquityPoint, type OverviewData, type PaperStatus, type Quote } from "../api";
 import { Card, ErrorBanner, PctText, Skeleton } from "../components/ui";
 import { SearchBox } from "../components/SearchBox";
 import { Sparkline } from "../components/Sparkline";
 import { PriceFlash, useSparklines } from "../components/liveness";
+import { useApi } from "../hooks/useApi";
 import { useAccount } from "../account";
 import { fmtAmount, fmtNum, fmtPrice, fmtSigned, signedClass } from "../format";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +23,7 @@ import { CategoryBar } from "@/components/tremor/CategoryBar";
 import { PageIntro } from "../components/Intro";
 import { DemoButton } from "../components/Demo";
 import { WELCOME_KEY } from "../lib/glossary";
+import { usePageTitle } from "../hooks/usePageTitle";
 
 const DEFAULT_WATCH = ["600519", "000001", "300750", "601318", "000858"];
 const WATCH_KEY = "ashare_watchlist";
@@ -59,16 +61,9 @@ const QUICK: { to: string; label: string; desc: string; icon: LucideIcon }[] = [
 
 /** 后台预热进度小字：仅 running 时显示。 */
 export function PrewarmLine() {
-  const [pw, setPw] = useState<PrewarmStatus | null>(null);
-  useEffect(() => {
-    let stop = false;
-    const load = () => api.scheduler()
-      .then((r) => { if (!stop) setPw(r.prewarm ?? null); })
-      .catch(() => {});
-    load();
-    const id = setInterval(load, 15000);
-    return () => { stop = true; clearInterval(id); };
-  }, []);
+  const { data: sched } = useApi("scheduler", () => api.scheduler(),
+    { interval: 15_000, marketAware: false });
+  const pw = sched?.prewarm ?? null;
   if (!pw || pw.state !== "running") return null;
   return (
     <p className="text-xs text-muted-foreground">
@@ -105,6 +100,7 @@ function WelcomeCard() {
 }
 
 export default function Home() {
+  usePageTitle("首页");
   const nav = useNavigate();
   const [indices, setIndices] = useState<Quote[]>([]);
   const [idxErr, setIdxErr] = useState<unknown>(null);
@@ -144,30 +140,31 @@ export default function Home() {
   }, []);
 
   const { account, accounts } = useAccount();
-  const loadStatus = useCallback(async () => {
-    try {
-      const [s, h, o] = await Promise.all([
-        api.paperStatus(account), api.paperHistory(account),
-        api.paperOrders(account, 1)]);
-      setStatus(s);
-      setHist(h.data);
-      setHasOrders(o.data.length > 0);
-    } catch { /* offline ok */ }
-  }, [account]);
 
-  useEffect(() => {
-    loadIndices();
-    loadStatus();
-    const t = setInterval(() => { loadIndices(); loadStatus(); }, 30_000);
-    return () => clearInterval(t);
-  }, [loadIndices, loadStatus]);
+  useApi("indices", async () => {
+    const r = await api.indices();
+    setIndices(r.data);
+    setIdxErr(null);
+    setUpdatedAt(new Date().toTimeString().slice(0, 8));
+    return r.data;
+  }, { interval: 30_000 });
+  useApi(`paper-home:${account}`, async () => {
+    const [s, h, o] = await Promise.all([
+      api.paperStatus(account), api.paperHistory(account),
+      api.paperOrders(account, 1)]);
+    setStatus(s);
+    setHist(h.data);
+    setHasOrders(o.data.length > 0);
+    return s;
+  }, { interval: 30_000 });
 
   useEffect(() => {
     localStorage.setItem(WATCH_KEY, JSON.stringify(watch));
-    fetchWatch(watch);
-    const t = setInterval(() => fetchWatch(watch), 30_000);
-    return () => clearInterval(t);
-  }, [watch, fetchWatch]);
+  }, [watch]);
+  useApi(`quotes:${watch.join(",")}`, async () => {
+    await fetchWatch(watch);
+    return true;
+  }, { interval: 30_000 });
 
   useEffect(() => {
     localStorage.setItem(SORT_KEY, JSON.stringify(sort));
@@ -201,19 +198,26 @@ export default function Home() {
 
   const th = (label: string, k: SortKey | null, cls = "") => (
     <TableHead
-      onClick={k ? () => setSort((s) => ({
-        key: k, dir: s.key === k ? ((s.dir * -1) as 1 | -1) : -1,
-      })) : undefined}
-      className={`${cls} ${k ? "cursor-pointer select-none hover:text-foreground" : ""}`}
+      aria-sort={k && sort.key === k
+        ? (sort.dir === -1 ? "descending" : "ascending") : undefined}
+      className={cls}
     >
-      <span className="inline-flex items-center gap-0.5">
-        {label}
-        {k && sort.key === k && (
-          sort.dir === -1
-            ? <ArrowDown className="size-3 text-accent" />
-            : <ArrowUp className="size-3 text-accent" />
-        )}
-      </span>
+      {k ? (
+        <button
+          type="button"
+          onClick={() => setSort((s) => ({
+            key: k, dir: s.key === k ? ((s.dir * -1) as 1 | -1) : -1,
+          }))}
+          className="inline-flex cursor-pointer select-none items-center gap-0.5 hover:text-foreground"
+        >
+          {label}
+          {sort.key === k && (
+            sort.dir === -1
+              ? <ArrowDown className="size-3 text-accent" />
+              : <ArrowUp className="size-3 text-accent" />
+          )}
+        </button>
+      ) : label}
     </TableHead>
   );
 
@@ -484,7 +488,7 @@ export default function Home() {
             {ovLoading && (
               <div className="space-y-2 py-2">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="inline-block size-3.5 animate-spin rounded-full border-2 border-slate-500 border-t-transparent" />
+                  <span className="inline-block size-3.5 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
                   正在爬取全市场快照，约需1-2分钟…
                 </div>
                 <Sk className="h-2 w-full rounded-full" />
