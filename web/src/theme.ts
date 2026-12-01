@@ -1,17 +1,18 @@
+import { KEYS } from "./lib/storage";
+import { pushPrefs } from "./lib/prefs";
 /** Theme: "dark" (default) | "light", persisted as localStorage ashare.theme.
  *  Applied as data-theme on <html>. ?theme=light|dark overrides once. */
 
 export type Theme = "dark" | "light";
-const KEY = "ashare.theme";
 const EVT = "ashare:theme";
 
 function initial(): Theme {
   const q = new URLSearchParams(location.search).get("theme");
   if (q === "light" || q === "dark") {
-    localStorage.setItem(KEY, q);
+    localStorage.setItem(KEYS.theme, q);
     return q;
   }
-  return localStorage.getItem(KEY) === "light" ? "light" : "dark";
+  return localStorage.getItem(KEYS.theme) === "light" ? "light" : "dark";
 }
 
 let current: Theme = initial();
@@ -21,11 +22,12 @@ export function getTheme(): Theme {
   return current;
 }
 
-export function setTheme(t: Theme) {
+export function setTheme(t: Theme, sync = true) {
   current = t;
-  localStorage.setItem(KEY, t);
+  localStorage.setItem(KEYS.theme, t);
   document.documentElement.dataset.theme = t;
   window.dispatchEvent(new Event(EVT));
+  if (sync) pushPrefs({ theme: t });
 }
 
 export function onThemeChange(cb: () => void): () => void {

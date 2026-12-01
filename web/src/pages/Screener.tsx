@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { KEYS } from "../lib/storage";
+import { pushPrefs } from "../lib/prefs";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, SlidersHorizontal } from "lucide-react";
 import { api, type IndustryInfo, type ScreenIn, type ScreenResult, type ScreenRow } from "../api";
@@ -16,8 +18,6 @@ import {
 } from "@/components/ui/table";
 import { usePageTitle } from "../hooks/usePageTitle";
 
-const WATCH_KEY = "ashare_watchlist";
-const SAVED_KEY = "ashare.screens";
 
 type Bound = { min: string; max: string };
 type RangeKey = "price" | "pct_chg" | "turnover" | "pe_ttm" | "pb" | "roe_est"
@@ -132,7 +132,7 @@ function inToForm(i: ScreenIn): FormState {
 
 function loadSaved(): Record<string, ScreenIn> {
   try {
-    const v = JSON.parse(localStorage.getItem(SAVED_KEY) || "null");
+    const v = JSON.parse(localStorage.getItem(KEYS.screens) || "null");
     if (v && typeof v === "object") return v;
   } catch { /* fall through */ }
   return {};
@@ -140,11 +140,12 @@ function loadSaved(): Record<string, ScreenIn> {
 
 function addWatch(code: string) {
   try {
-    const v = JSON.parse(localStorage.getItem(WATCH_KEY) || "null");
+    const v = JSON.parse(localStorage.getItem(KEYS.watch) || "null");
     const arr = Array.isArray(v) ? v : [];
     if (!arr.includes(code)) {
       arr.push(code);
-      localStorage.setItem(WATCH_KEY, JSON.stringify(arr));
+      localStorage.setItem(KEYS.watch, JSON.stringify(arr));
+      pushPrefs({ watch: arr });
     }
     return true;
   } catch { return false; }
@@ -228,7 +229,8 @@ export default function Screener() {
     const name = saveName.trim();
     if (!name) return;
     const next = { ...saved, [name]: formToIn(form, sort.by, sort.desc) };
-    localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    localStorage.setItem(KEYS.screens, JSON.stringify(next));
+    pushPrefs({ screens: next });
     setSaved(next); setSaveName("");
     toast("ok", `已保存筛选「${name}」`);
   };
@@ -302,7 +304,8 @@ export default function Screener() {
                 if (n) {
                   const next = { ...saved };
                   delete next[n];
-                  localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+                  localStorage.setItem(KEYS.screens, JSON.stringify(next));
+                  pushPrefs({ screens: next });
                   setSaved(next);
                 }
                 e.target.value = "";

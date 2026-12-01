@@ -9,6 +9,8 @@ import {
 import { Card, EmptyState, ErrorBanner, Spinner } from "../components/ui";
 import { useChart, useSeriesEffect } from "../components/chart";
 import { useApi } from "../hooks/useApi";
+import { ComparePanel, addSnap, loadSnaps, snapshotOf, type CompareSnap } from "../components/FactorCompare";
+import { KEYS } from "../lib/storage";
 import { Field, M, inp, toDay } from "../components/bt_shared";
 import { DOWN, UP, fmtPct, signedClass, isoDate, todayIso } from "../format";
 import { Database, FlaskConical, Minus, Plus } from "lucide-react";
@@ -51,6 +53,7 @@ export default function Factor() {
   const [impact, setImpact] = useState(0);
   const [hist, setHist] = useState<HistoryStatus | null>(null);
   const [job, setJob] = useState<FactorJobState | null>(null);
+  const [snaps, setSnaps] = useState<CompareSnap[]>(() => loadSnaps());
   const [err, setErr] = useState<unknown>(null);
   const timer = useRef<number | null>(null);
 
@@ -59,7 +62,7 @@ export default function Factor() {
     // resume the last job when returning to the page — results survive
     // navigation even though the local state was unmounted
     try {
-      const last = sessionStorage.getItem("ashare.factorjob");
+      const last = sessionStorage.getItem(KEYS.factorJob);
       if (last) {
         api.factorJob(last).then((j) => {
           if (j.state !== "failed") {
@@ -108,7 +111,7 @@ export default function Factor() {
     if (symbols.trim()) params.codes = symbols.trim();
     setSp(params, { replace: true });
     api.factorSubmit(body).then((r) => {
-      try { sessionStorage.setItem("ashare.factorjob", r.job_id); } catch { /* */ }
+      try { sessionStorage.setItem(KEYS.factorJob, r.job_id); } catch { /* */ }
       setJob({ job_id: r.job_id, state: "queued",
                progress: { loaded: 0, total: 0, stage: "queued" },
                error: null, result: null });
@@ -292,12 +295,16 @@ export default function Factor() {
         </Card>
       )}
       {running && !res && <Spinner label="计算中（后台任务）" />}
-      {res && <Results res={res} />}
+      {res && <Results res={res} snaps={snaps} setSnaps={setSnaps} />}
     </div>
   );
 }
 
-function Results({ res }: { res: FactorResult }) {
+function Results({ res, snaps, setSnaps }: {
+  res: FactorResult;
+  snaps: CompareSnap[];
+  setSnaps: (s: CompareSnap[]) => void;
+}) {
   const rs = res.rank_ic_summary;
   const lsAnn = res.quantile_annual["LS"];
   const topQ = `Q${Math.max(...Object.keys(res.quantile_annual)
@@ -361,11 +368,23 @@ function Results({ res }: { res: FactorResult }) {
         <div className="rounded border border-warning-line bg-warning-soft px-3 py-2 text-xs leading-6 text-warning">
           {res.notes.map((n, i) => <div key={i}>· {n}</div>)}
         </div>
-        <Button variant="outline" size="sm" onClick={() => exportIcCsv(res)}
-          className="mt-3">
-          导出 IC 序列 CSV
-        </Button>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => exportIcCsv(res)}>
+            导出 IC 序列 CSV
+          </Button>
+          <Button variant="outline" size="sm"
+            disabled={snaps.length >= 3}
+            title={snaps.length >= 3 ? "最多收藏 3 组，先移除一组" : "收藏本次结果用于对比"}
+            onClick={() => setSnaps(addSnap(snapshotOf(res)))}>
+            收藏对比（{snaps.length}/3）
+          </Button>
+        </div>
       </Card>
+      {snaps.length > 0 && (
+        <Card title="结果对比（最多 3 组）">
+          <ComparePanel snaps={snaps} onChange={setSnaps} />
+        </Card>
+      )}
     </>
   );
 }

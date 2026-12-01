@@ -15,6 +15,7 @@ import { getTheme, setTheme } from "./theme";
 import { GlossaryDialog } from "./components/HelpPanel";
 import { useEventWatcher } from "./hooks/useEvents";
 import { ErrorBoundary, clearChunkReloadFlag } from "./components/ErrorBoundary";
+import { pullPrefs } from "./lib/prefs";
 import { Dialog } from "./components/Dialog";
 import Home from "./pages/Home";
 import { Skeleton } from "./components/ui";
@@ -152,6 +153,9 @@ export default function App() {
 
   // the app mounted fine — allow the next chunk-load failure to auto-reload
   useEffect(() => { clearChunkReloadFlag(); }, []);
+
+  // server-synced preferences: pull once at boot (server wins)
+  useEffect(() => { pullPrefs(); }, []);
 
   // global shortcuts: "/" focuses search, Ctrl+K opens the command palette
   useEffect(() => {

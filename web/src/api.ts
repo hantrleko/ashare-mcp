@@ -1,4 +1,5 @@
 /** Typed API client for the ashare-mcp web backend. */
+import { KEYS } from "./lib/storage";
 
 let offlineReported = false;
 
@@ -10,15 +11,15 @@ export class ApiError extends Error {
   }
 }
 
-const KEY_LS = "ashare.key";
+
 
 export function getApiKey(): string {
-  try { return localStorage.getItem(KEY_LS) ?? ""; } catch { return ""; }
+  try { return localStorage.getItem(KEYS.apiKey) ?? ""; } catch { return ""; }
 }
 export function setApiKey(k: string) {
   try {
-    if (k) localStorage.setItem(KEY_LS, k.trim());
-    else localStorage.removeItem(KEY_LS);
+    if (k) localStorage.setItem(KEYS.apiKey, k.trim());
+    else localStorage.removeItem(KEYS.apiKey);
   } catch { /* private mode */ }
 }
 
@@ -322,6 +323,12 @@ export const api = {
   indices: () => req<Resp<Quote[]>>("/indices"),
   intraday: (sym: string) =>
     req<Resp<IntradayData>>(`/intraday/${enc(sym)}`),
+  prefsGet: () => req<{ data: Record<string, unknown> }>("/prefs"),
+  prefsPut: (data: Record<string, unknown>) =>
+    req<{ ok: boolean }>("/prefs", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data }),
+    }),
   intradayBatch: (syms: string[]) =>
     req<{ data: Record<string, IntradayData | null> }>(
       `/intraday?symbols=${syms.join(",")}`),

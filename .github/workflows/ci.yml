@@ -24,26 +24,15 @@ jobs:
       - name: MCP tools smoke
         run: python -c "import asyncio; from ashare_mcp.server import mcp; t=asyncio.run(mcp.list_tools()); print(len(t), 'tools')"
 
-  frontend:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Build frontend
-        run: |
-          cd web
-          npm ci
-          npm run build
-
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: cd web && npm ci && npm run lint && npm run build
+      - run: cd web && npm ci && npm run lint && npm run test && npm run build
+      - run: cd web && npx playwright install --with-deps chromium
+      - run: cd web && npx playwright test

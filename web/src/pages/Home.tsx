@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { KEYS } from "../lib/storage";
+import { PREFS_EVENT, pushPrefs } from "../lib/prefs";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowDown, ArrowRight, ArrowUp, ArrowLeftRight, ChartColumn,
@@ -26,8 +28,6 @@ import { WELCOME_KEY } from "../lib/glossary";
 import { usePageTitle } from "../hooks/usePageTitle";
 
 const DEFAULT_WATCH = ["600519", "000001", "300750", "601318", "000858"];
-const WATCH_KEY = "ashare_watchlist";
-const SORT_KEY = "ashare_watch_sort";
 const INDEX_SYMS = [
   "sh000001", "sz399001", "sz399006", "sh000300", "sh000688",
   "sh000016", "sh000905", "sh000852", "bj899050",
@@ -37,7 +37,7 @@ type SortKey = "pct_chg" | "price" | "amount" | "turnover";
 
 function loadWatch(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(WATCH_KEY) || "null");
+    const v = JSON.parse(localStorage.getItem(KEYS.watch) || "null");
     if (Array.isArray(v) && v.every((s) => typeof s === "string")) return v;
   } catch { /* fall through */ }
   return DEFAULT_WATCH;
@@ -45,7 +45,7 @@ function loadWatch(): string[] {
 
 function loadSort(): { key: SortKey; dir: 1 | -1 } {
   try {
-    const v = JSON.parse(localStorage.getItem(SORT_KEY) || "null");
+    const v = JSON.parse(localStorage.getItem(KEYS.watchSort) || "null");
     if (v && ["pct_chg", "price", "amount", "turnover"].includes(v.key)
         && (v.dir === 1 || v.dir === -1)) return v;
   } catch { /* fall through */ }
@@ -159,15 +159,26 @@ export default function Home() {
   }, { interval: 30_000 });
 
   useEffect(() => {
-    localStorage.setItem(WATCH_KEY, JSON.stringify(watch));
+    localStorage.setItem(KEYS.watch, JSON.stringify(watch));
+    pushPrefs({ watch });
   }, [watch]);
+  // prefs pulled from the server after mount: re-read local copies
+  useEffect(() => {
+    const onSync = () => {
+      setWatch(loadWatch());
+      setSort(loadSort());
+    };
+    window.addEventListener(PREFS_EVENT, onSync);
+    return () => window.removeEventListener(PREFS_EVENT, onSync);
+  }, []);
   useApi(`quotes:${watch.join(",")}`, async () => {
     await fetchWatch(watch);
     return true;
   }, { interval: 30_000 });
 
   useEffect(() => {
-    localStorage.setItem(SORT_KEY, JSON.stringify(sort));
+    localStorage.setItem(KEYS.watchSort, JSON.stringify(sort));
+    pushPrefs({ watchSort: sort });
   }, [sort]);
 
   const loadOverview = async () => {

@@ -622,6 +622,60 @@ def accounts_delete(account_id: str, request: Request) -> dict[str, Any]:
 
 # ---------- scheduler ----------
 
+# ---------- user preferences sync ----------
+# Installation-wide UI preferences (watchlist, theme, saved screens) so the
+# desktop app and browsers hitting the same backend stay in sync.
+# Shallow-merge, last-write-wins — the values are small and non-critical.
+
+_PREFS_LOCK = threading.Lock()
+_PREFS_KEYS = {"watch", "watchSort", "theme", "screens"}
+
+
+def _prefs_path() -> Path:
+    from ..config import data_dir
+    return data_dir() / "prefs.json"
+
+
+def _load_prefs() -> dict[str, Any]:
+    import json
+    try:
+        out = json.loads(_prefs_path().read_text(encoding="utf-8"))
+        return out if isinstance(out, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_prefs(prefs: dict[str, Any]) -> None:
+    import json
+    path = _prefs_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+@app.get("/api/prefs")
+def prefs_get() -> dict[str, Any]:
+    return {"data": _load_prefs()}
+
+
+class PrefsIn(BaseModel):
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.put("/api/prefs")
+def prefs_put(body: PrefsIn, request: Request) -> dict[str, Any]:
+    _require_mutation(request, None, account_scoped=False)
+    if len(str(body.data)) > 100_000:
+        raise HTTPException(400, "prefs too large")
+    with _PREFS_LOCK:
+        prefs = _load_prefs()
+        for k, v in body.data.items():
+            if k in _PREFS_KEYS:
+                prefs[k] = v
+        _save_prefs(prefs)
+    return {"ok": True, "data": prefs}
+
+
 # ---------- auth / arena ----------
 
 @app.get("/api/auth/me")

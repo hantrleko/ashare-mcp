@@ -1,8 +1,8 @@
+import { KEYS } from "../lib/storage";
 import { useEffect } from "react";
 import { api, type AppEvent } from "../api";
 import { useToast } from "../components/Toast";
 
-const KEY = "ashare.events.since";
 const POLL_MS = 30_000;
 
 function toastText(e: AppEvent): string {
@@ -22,7 +22,7 @@ export function useEventWatcher() {
     const tick = async () => {
       let since: string | null = null;
       try {
-        since = localStorage.getItem(KEY);
+        since = localStorage.getItem(KEYS.eventsSince);
       } catch { /* */ }
       const firstRun = since === null;
       let r: { data: AppEvent[]; now: string };
@@ -30,7 +30,7 @@ export function useEventWatcher() {
         r = await api.events(since ?? "");
       } catch { return; }
       if (stopped) return;
-      try { localStorage.setItem(KEY, r.now); } catch { /* */ }
+      try { localStorage.setItem(KEYS.eventsSince, r.now); } catch { /* */ }
       if (firstRun) return; // seed cursor only — old events never notify
       const inDesktop = typeof window !== "undefined" &&
         Boolean((window as unknown as { pywebview?: unknown }).pywebview);
