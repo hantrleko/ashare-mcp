@@ -302,10 +302,18 @@ def _daily_rows(df: pd.DataFrame) -> list[tuple]:
     return out
 
 
+MEMBER_WARM_DAYS = 200        # history kept before a stock's first membership
+
+
 def _sync_member(sess: _Session, code: str, since: str | None,
-                 end: str) -> int:
-    start = WARM_START if not since else (
-        date.fromisoformat(since) + timedelta(days=1)).isoformat()
+                 end: str, first: str | None = None) -> int:
+    if since:
+        start = (date.fromisoformat(since) + timedelta(days=1)).isoformat()
+    else:
+        start = WARM_START
+        if first:
+            start = max(start, (date.fromisoformat(first) - timedelta(
+                days=MEMBER_WARM_DAYS)).isoformat())
     n = 0
     if start <= end:
         df = sess.query("query_history_k_data_plus", bs_code(code),
@@ -325,16 +333,17 @@ def _sync_member(sess: _Session, code: str, since: str | None,
     return n
 
 
-def members() -> list[str]:
-    """Union of top-MEMBER_TOP (PIT-filtered) over all snapshots."""
+def members() -> dict[str, str]:
+    """Union of top-MEMBER_TOP (PIT-filtered) over all snapshots,
+    mapped to the first snapshot date each stock qualified."""
     with _conn() as conn:
         dates = [r[0] for r in conn.execute(
             "SELECT DISTINCT date FROM snapshot ORDER BY date")]
-    out: dict[str, None] = {}
+    out: dict[str, str] = {}
     for d in dates:
         for c in universe_as_of(d, MEMBER_TOP):
-            out.setdefault(c, None)
-    return list(out)
+            out.setdefault(c, d)
+    return out
 
 
 # ---------------------------------------------------------------- job
@@ -428,7 +437,7 @@ class HistoryJob:
             if self._stop.is_set():
                 return counts
             try:
-                _sync_member(sess, c, synced.get(c), end)
+                _sync_member(sess, c, synced.get(c), end, mem[c])
                 key = "members_inc" if synced.get(c) else "members_full"
                 counts[key] += 1
             except Blacklisted:

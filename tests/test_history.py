@@ -277,3 +277,12 @@ def test_history_api(monkeypatch):
     monkeypatch.setattr(h.job, "start", lambda: True)
     assert c.post("/api/history/backfill").json()["started"] is True
     assert c.post("/api/history/stop").status_code == 200
+
+
+def test_member_fetch_starts_200_days_before_first_membership(fake):
+    bs, job = fake
+    job.run_sync()
+    starts = {x[1]: x[2] for x in bs.calls if x[0] == "hist"}
+    # first membership 2016-01-29 -> 2015-07-13, not WARM_START
+    assert starts["sh.600001"] == "2015-07-13"
+    assert h.members()["600001"] == "2016-01-29"
